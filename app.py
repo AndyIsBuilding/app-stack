@@ -2724,6 +2724,9 @@ def update_poker_player_notes():
     return jsonify({'success': True, 'toast': {'message': 'Notes saved', 'category': 'success'}})
 
 
+from deploy_hook import deploy_bp
+app.register_blueprint(deploy_bp)
+
 if __name__ == '__main__':
     init_db()
     app.run(debug=True, port=5009)
