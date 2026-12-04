@@ -15,6 +15,14 @@ logger = logging.getLogger(__name__)
 # Add the parent directory to sys.path to import app
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+flask_app.config.update({
+    'TESTING': True,
+    'SECRET_KEY': 'test-secret-key',
+    'DB_PATH': db_path,
+    'DB_CONNECTION': conn,  # Add the connection to the config
+    'WTF_CSRF_ENABLED': False,
+    'SERVER_NAME': 'localhost',
+})
 
 @pytest.fixture
 def app():
