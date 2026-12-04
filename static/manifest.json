@@ -3,8 +3,8 @@
     "short_name": "CalorieCounter",
     "start_url": "/",
     "display": "standalone",
-    "background_color": "#ffffff",
-    "theme_color": "#ffffff",
+    "background_color": "#0e141b",
+    "theme_color": "#0e141b",
     "icons": [
         {
             "src": "icons/icon_default_light.png",

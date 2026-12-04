@@ -1,8 +1,9 @@
-/* Variables to match Tailwind's design system */
+/* Dark theme. Brand blues stay on buttons; text uses the lighter accents. */
 :root {
     /* Colors */
     --primary: #274C77;
     --primary-hover: #1F3C5E;
+    --primary-text: #9ec8ea;
     --error: #1F3C5E;
     --error-hover: #152C46;
     --success: #6096BA;
@@ -10,25 +11,34 @@
     --warning: #8B8C89;
     --purple: #A3CEF1;
     --purple-hover: #7EBBEB;
-    
-    /* Grays */
-    --gray-50: #F9FAFB;
-    --gray-100: #E7ECEF;
-    --gray-200: #D1D5DB;
-    --gray-300: #B8BDC2;
-    --gray-500: #8B8C89;
-    --gray-600: #6F706E;
-    --gray-700: #535452;
-    --gray-800: #373836;
-    --gray-900: #1B1C1A;
+
+    /* Surfaces */
+    --page: #0e141b;
+    --surface: #18222e;
+    --surface-raised: #243140;
+    --border: #314056;
+    --text: #e7edf4;
+    --text-secondary: #b7c2d0;
+    --text-muted: #8b98a8;
+
+    /* Grays (dark-theme scale used by component CSS) */
+    --gray-50: #121a24;
+    --gray-100: #1c2836;
+    --gray-200: #2a384a;
+    --gray-300: #3d4e64;
+    --gray-500: #8b98a8;
+    --gray-600: #b7c2d0;
+    --gray-700: #d5dde6;
+    --gray-800: #e7edf4;
+    --gray-900: #f4f7fb;
 
     /* Theme Colors */
-    --blue-50: #E7ECEF;
-    --blue-700: #274C77;
-    --teal-50: #E7ECEF;
-    --teal-700: #6096BA;
-    --orange-50: #E7ECEF;
-    --orange-700: #8B8C89;
+    --blue-50: #1a2c42;
+    --blue-700: #9ec8ea;
+    --teal-50: #163040;
+    --teal-700: #8ec4e0;
+    --orange-50: #2a3034;
+    --orange-700: #c9ccc8;
     
     /* Toast Colors */
     --toast-success: #B4D8F2;
@@ -46,7 +56,7 @@
 
 /* Common Card Styles */
 .card-base {
-    background-color: white;
+    background-color: var(--surface);
     padding: 1.5rem;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -55,7 +65,7 @@
 .dashboard-card,
 .history-card,
 .error-container {
-    background-color: white;
+    background-color: var(--surface);
     padding: 1.5rem;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -343,7 +353,7 @@
 }
 
 .text-primary {
-    color: var(--primary);
+    color: var(--primary-text);
 }
 
 .hover\:bg-primary:hover {
@@ -435,7 +445,7 @@
 
 .toast-notification.success {
     background-color: var(--toast-success);
-    color: var(--gray-900);
+    color: #14202c;
     border-color: #4A7A9B;
 }
 
@@ -459,11 +469,11 @@
 
 /* Settings page styles */
 .input-error {
-    border-color: var(--error);
+    border-color: #f0b4b4;
 }
 
 .error-message {
-    color: var(--error);
+    color: #f0b4b4;
   font-size: 0.75rem;
   margin-top: 0.25rem;
 }
@@ -473,12 +483,12 @@
 }
 
 .settings-form-changed {
-  background-color: #f0f9ff;
+  background-color: #1a2c3d;
   transition: background-color 0.3s ease;
 }
 
 .form-saved {
-  background-color: #ecfdf5; /* Light green background */
+  background-color: #143028;
   transition: background-color 0.3s ease;
   animation: pulse 1s;
 }
@@ -518,7 +528,7 @@
     top: 0;
     left: 0;
     right: 0;
-    background-color: white;
+    background-color: var(--surface);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
     z-index: 40;
 }
@@ -528,7 +538,7 @@
 }
 
 .navbar-mobile-stats {
-    border-top: 1px solid #e5e7eb;  /* border-t border-gray-200 */
+    border-top: 1px solid var(--border);
     padding: 0.5rem 0;  /* py-2 */
 }
 
@@ -564,14 +574,14 @@
 }
 
 .mobile-menu-link.active {
-    color: var(--primary);
+    color: var(--primary-text);
     border-left: 4px solid var(--primary);
-    background-color: #f9fafb;  /* bg-gray-50 */
+    background-color: var(--surface-raised);
 }
 
 /* Dashboard Cards */
 .dashboard-card {
-    background-color: white;
+    background-color: var(--surface);
     padding: 1.5rem;  /* p-6 */
     border-radius: 0.5rem;  /* rounded-lg */
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);  /* shadow-md */
@@ -629,7 +639,7 @@
 }
 
 .log-table thead tr {
-    background-color: #e5e7eb;  /* bg-gray-200 */
+    background-color: var(--gray-200);
 }
 
 .log-table th,
@@ -662,7 +672,7 @@
 /* Summary Button */
 .summary-button {
     background-color: var(--purple);
-    color: var(--gray-900);
+    color: #14202c;
     border-radius: 0.375rem;  /* rounded-md */
 }
 
@@ -674,10 +684,10 @@
 .empty-state {
     text-align: center;
     padding: 1rem;  /* p-4 */
-    background-color: #f9fafb;  /* bg-gray-50 */
-    border: 1px dashed #d1d5db;  /* border border-dashed border-gray-300 */
+    background-color: var(--gray-50);
+    border: 1px dashed var(--gray-300);
     border-radius: 0.375rem;  /* rounded-md */
-    color: #4b5563;  /* text-gray-600 */
+    color: var(--text-secondary);
 }
 
 /* Edit History Page */
@@ -726,7 +736,7 @@
 
 .stats-label {
     font-size: 0.875rem;  /* text-sm */
-    color: #4b5563;  /* text-gray-600 */
+    color: var(--text-secondary);
 }
 
 .stats-value {
@@ -881,7 +891,7 @@
 
 .seat-card {
     position: relative;
-    background: #ffffff;
+    background: var(--surface);
     border: 2px solid var(--gray-300);
     border-radius: 12px;
     padding: 0.35rem 0.25rem 0.4rem;
@@ -917,7 +927,7 @@
 }
 .player-overall { color: var(--gray-500); }
 .player-stats .stat-label, .player-overall .stat-label { display: none; }
-.session-vpip, .session-pfr { font-weight: 700; color: var(--primary); }
+.session-vpip, .session-pfr { font-weight: 700; color: var(--primary-text); }
 
 .empty-seat {
     font-size: 0.7rem;
@@ -935,7 +945,7 @@
 }
 
 /* Seat states */
-.poker-seat.placeholder-player .seat-card { border-style: dashed; border-color: var(--gray-300); background: #f4f6f8; }
+.poker-seat.placeholder-player .seat-card { border-style: dashed; border-color: var(--gray-300); background: var(--gray-50); }
 .poker-seat.sitting-out .seat-card { opacity: 0.5; filter: grayscale(0.6); }
 
 .poker-seat.active-action {
@@ -948,9 +958,9 @@
 }
 
 /* Action result tint after a player has acted in the current hand */
-.poker-seat.action-fold .seat-card { background: #efe6df; opacity: 0.65; }
-.poker-seat.action-call .seat-card { background: #e3eef6; border-color: var(--success); }
-.poker-seat.action-raise .seat-card { background: #e2efe6; border-color: #2f8f5b; }
+.poker-seat.action-fold .seat-card { background: #2a2420; opacity: 0.75; }
+.poker-seat.action-call .seat-card { background: #1a2833; border-color: var(--success); }
+.poker-seat.action-raise .seat-card { background: #1a2e24; border-color: #2f8f5b; }
 
 .action-result {
     display: none;
@@ -1076,3 +1086,76 @@
     .poker-felt { border-width: 7px; }
     .action-overlay { width: 150px; }
 }
+
+/* ==================== DARK THEME ==================== */
+
+html {
+    color-scheme: dark;
+    background-color: var(--page);
+}
+
+body {
+    background-color: var(--page);
+    color: var(--text);
+}
+
+.border,
+.border-t,
+.border-b,
+.border-l,
+.border-r,
+.border-x,
+.border-y {
+    border-color: var(--border);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+    background-color: var(--gray-50);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: var(--text-muted);
+}
+
+option {
+    background-color: var(--surface);
+    color: var(--text);
+}
+
+.text-muted-foreground {
+    color: var(--text-muted);
+}
+
+.bg-muted {
+    background-color: var(--surface);
+}
+
+/* Remap light Tailwind utilities used across templates and injected markup.
+   !important keeps these ahead of the Tailwind CDN stylesheet. */
+.bg-white { background-color: var(--surface) !important; }
+.bg-gray-50 { background-color: var(--surface-raised) !important; }
+.bg-gray-100 { background-color: var(--page) !important; }
+.bg-gray-200 { background-color: var(--gray-200) !important; }
+
+.text-gray-900,
+.text-gray-800 { color: var(--text) !important; }
+.text-gray-700,
+.text-gray-600 { color: var(--text-secondary) !important; }
+.text-gray-500 { color: var(--text-muted) !important; }
+
+.border-gray-100,
+.border-gray-200,
+.border-gray-300 { border-color: var(--border) !important; }
+
+.hover\:bg-gray-50:hover,
+.hover\:bg-gray-100:hover { background-color: var(--surface-raised) !important; }
+.hover\:text-gray-900:hover,
+.hover\:text-gray-800:hover { color: var(--text) !important; }
+
+.text-blue-600,
+.text-blue-700 { color: var(--primary-text) !important; }

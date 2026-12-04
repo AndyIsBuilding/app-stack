@@ -129,6 +129,11 @@ function filterDataByDays(days) {
 
 // Wrap all initialization code in a DOMContentLoaded event listener
 document.addEventListener('DOMContentLoaded', function() {
+    if (typeof Chart !== 'undefined') {
+        Chart.defaults.color = '#c5d0dc';
+        Chart.defaults.borderColor = 'rgba(197, 208, 220, 0.18)';
+    }
+
     // Calculate the actual data range in days
     let oldestDate = null;
     if (allDates.length > 0) {
@@ -194,8 +199,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     {
                         label: 'Calories',
                         data: filteredData.calories,
-                        backgroundColor: 'rgba(39, 76, 119, 0.5)',
-                        borderColor: 'rgba(39, 76, 119, 1)',
+                        backgroundColor: 'rgba(126, 180, 224, 0.85)',
+                        borderColor: 'rgba(186, 220, 245, 1)',
                         borderWidth: 1
                     },
                     {
@@ -263,8 +268,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     {
                         label: 'Protein (g)',
                         data: filteredData.proteins,
-                        backgroundColor: 'rgba(96, 150, 186, 0.5)',
-                        borderColor: 'rgba(96, 150, 186, 1)',
+                        backgroundColor: 'rgba(120, 196, 176, 0.85)',
+                        borderColor: 'rgba(176, 228, 214, 1)',
                         borderWidth: 1
                     },
                     {
@@ -336,8 +341,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         {
                             label: `Weight (${weightUnit})`,
                             data: filteredData.weights,
-                            backgroundColor: 'rgba(139, 140, 137, 0.5)',
-                            borderColor: 'rgba(139, 140, 137, 1)',
+                            backgroundColor: 'rgba(210, 214, 208, 0.35)',
+                            borderColor: 'rgba(232, 234, 228, 1)',
                             borderWidth: 2,
                             pointRadius: 4,
                             pointHoverRadius: 6,
@@ -347,8 +352,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         ...(weightGoal ? [{
                             label: `Weight Goal (${weightUnit})`,
                             data: weightGoalArray,
-                            backgroundColor: 'rgba(139, 140, 137, 0.5)',
-                            borderColor: 'rgba(139, 140, 137, 1)',
+                            backgroundColor: 'rgba(210, 214, 208, 0.35)',
+                            borderColor: 'rgba(168, 196, 224, 1)',
                             borderWidth: 2,
                             borderDash: [5, 5],
                             pointRadius: 0,
