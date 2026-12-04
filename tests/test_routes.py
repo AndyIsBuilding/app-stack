@@ -400,9 +400,11 @@ def test_history_route_weight_unit_conversion(client, auth, app):
         # This tests line 1243: weights = [round(w * 2.20462, 1) for w in weights]
         response_data = response.data.decode('utf-8')
         logger.info(f"Response data contains 'weightUnit': {'weightUnit' in response_data}")
-        logger.info(f"Response data contains 'weightUnit: \"kg\"': {'weightUnit: \"kg\"' in response_data}")
-        logger.info(f"Response data contains 'weightUnit: \"lbs\"': {'weightUnit: \"lbs\"' in response_data}")
-        
+        has_kg = 'weightUnit: "kg"' in response_data
+        has_lbs = 'weightUnit: "lbs"' in response_data
+        logger.info(f"Response data contains 'weightUnit: \"kg\"': {has_kg}")
+        logger.info(f"Response data contains 'weightUnit: \"lbs\"': {has_lbs}")
+
         assert 'weightUnit: "lbs"' in response_data
         
         # Check for converted weights (71.5 kg ≈ 157.6 lbs, 70 kg ≈ 154.3 lbs)
