@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% block title %}Exercises · Workouts{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    {% include 'workouts/_tabs.html' %}
+    <div class="flex items-center justify-between mb-3">
+        <h1 class="wk-heading">Exercises</h1>
+        <button type="button" id="ex-new" class="wk-btn wk-btn-primary"><span class="material-symbols-outlined">add</span>New</button>
+    </div>
+    <input type="search" id="ex-search" class="wk-input mb-3" placeholder="Search by name or muscle group" autocomplete="off">
+    <div id="ex-list"></div>
+    <details class="mt-4" id="ex-archived-wrap">
+        <summary class="wk-subtle cursor-pointer">Hidden exercises</summary>
+        <div id="ex-archived" class="wk-card mt-2"></div>
+    </details>
+</div>
+
+<!-- Add / edit sheet -->
+<div id="ex-sheet" class="wk-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ex-sheet-title">
+    <form class="wk-sheet" id="ex-form" novalidate>
+        <div class="flex items-center justify-between">
+            <h2 id="ex-sheet-title" class="text-lg font-bold">New exercise</h2>
+            <button type="button" class="wk-icon-btn" data-close aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+        </div>
+        <div class="grid gap-3 mt-3 overflow-y-auto">
+            <div>
+                <label for="ex-name" class="wk-label">Name</label>
+                <input id="ex-name" class="wk-input" maxlength="60" required>
+            </div>
+            <div class="wk-seg" style="grid-template-columns:1fr 1fr" role="radiogroup" aria-label="Type">
+                <button type="button" data-kind="strength" role="radio">Strength</button>
+                <button type="button" data-kind="cardio" role="radio">Cardio</button>
+            </div>
+            <div id="ex-strength-fields" class="grid gap-3">
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label for="ex-muscle" class="wk-label">Muscle group</label>
+                        <select id="ex-muscle" class="wk-select">
+                            {% for m in muscle_groups if m != 'Cardio' %}<option>{{ m }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label for="ex-equipment" class="wk-label">Usual equipment</label>
+                        <select id="ex-equipment" class="wk-select">
+                            {% for e in equipment_options %}<option>{{ e }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <label class="flex items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" id="ex-bodyweight" class="w-5 h-5"> Bodyweight exercise (count my bodyweight in volume)
+                </label>
+                <div id="ex-pct-wrap">
+                    <label for="ex-pct" class="wk-label">% of bodyweight lifted</label>
+                    <input id="ex-pct" type="number" inputmode="decimal" min="1" max="100" class="wk-input" value="100">
+                    <p class="wk-subtle mt-1">100% for pull-ups and dips. Push-ups move about 64%.</p>
+                </div>
+            </div>
+            <label class="flex items-center gap-2 text-sm font-semibold" id="ex-archived-label">
+                <input type="checkbox" id="ex-archived-input" class="w-5 h-5"> Hide from pickers
+            </label>
+        </div>
+        <button type="submit" class="wk-btn wk-btn-primary wk-btn-block mt-4">Save</button>
+    </form>
+</div>
+
+<script>
+    const WK_LIBRARY = {{ library|tojson }};
+    const WK_URLS = { save: "{{ url_for('workout_exercise_save') }}" };
+</script>
+<script src="{{ url_for('static', filename='js/workouts.js') }}?v={{ range(1, 10000) | random }}"></script>
+<script src="{{ url_for('static', filename='js/workout_exercises.js') }}?v={{ range(1, 10000) | random }}"></script>
+{% endblock %}

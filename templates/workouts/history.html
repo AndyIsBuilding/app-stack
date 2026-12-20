@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block title %}Workout history · Workouts{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    {% include 'workouts/_tabs.html' %}
+    <div class="flex items-center gap-2 mb-3">
+        <a href="{{ url_for('workouts') }}" class="wk-icon-btn" aria-label="Back"><span class="material-symbols-outlined">arrow_back</span></a>
+        <h1 class="wk-heading">All workouts</h1>
+    </div>
+    {% for m in months %}
+    <section class="wk-card mb-3">
+        <h2 class="wk-section-title">{{ m.label }}</h2>
+        {% for s in m.sessions %}
+            {% set t = totals[s.id] %}
+            <a href="{{ url_for('workout_session', session_id=s.id) }}" class="wk-row">
+                <div class="min-w-0">
+                    <div class="wk-row-title truncate">{{ s.name }}</div>
+                    <div class="wk-subtle">{{ s.date }}{% if not s.completed %} · not finished{% endif %}</div>
+                </div>
+                <div class="text-right wk-num">
+                    {% if t.volume %}<div class="font-bold">{{ '{:,}'.format(t.volume) }} lb</div>{% endif %}
+                    <div class="wk-subtle">{{ t.sets }} sets{% if t.cardio_min %} · {{ t.cardio_min|round|int }} min{% endif %}{% if t.distance %} · {{ t.distance }} mi{% endif %}</div>
+                </div>
+            </a>
+        {% endfor %}
+    </section>
+    {% else %}
+    <div class="wk-card wk-empty">No workouts logged yet.</div>
+    {% endfor %}
+</div>
+{% endblock %}

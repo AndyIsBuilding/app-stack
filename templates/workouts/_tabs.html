@@ -1,0 +1,7 @@
+{% set ep = request.endpoint or '' %}
+<nav class="wk-tabs" aria-label="Workouts">
+    <a href="{{ url_for('workouts') }}" class="{% if ep in ['workouts', 'workout_history', 'workout_session'] %}active{% endif %}">Today</a>
+    <a href="{{ url_for('workout_plans') }}" class="{% if ep.startswith('workout_plan') %}active{% endif %}">Plans</a>
+    <a href="{{ url_for('workout_progress') }}" class="{% if ep == 'workout_progress' %}active{% endif %}">Progress</a>
+    <a href="{{ url_for('workout_exercises') }}" class="{% if ep == 'workout_exercises' %}active{% endif %}">Exercises</a>
+</nav>

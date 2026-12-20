@@ -1,0 +1,73 @@
+{% extends "layout.html" %}
+{% block title %}Progress · Workouts{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+{% block extra_head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    {% include 'workouts/_tabs.html' %}
+    <h1 class="wk-heading mb-3">Progress</h1>
+
+    <section class="wk-tiles mb-4" aria-label="This week">
+        <div class="wk-tile"><div class="wk-tile-value" id="tile-volume">–</div><div class="wk-tile-label">lb this week</div><div class="wk-tile-delta" id="tile-volume-delta"></div></div>
+        <div class="wk-tile"><div class="wk-tile-value" id="tile-workouts">–</div><div class="wk-tile-label">Workouts this week</div><div class="wk-tile-delta" id="tile-workouts-delta"></div></div>
+        <div class="wk-tile"><div class="wk-tile-value" id="tile-cardio">–</div><div class="wk-tile-label">Cardio min this week</div><div class="wk-tile-delta" id="tile-cardio-delta"></div></div>
+    </section>
+
+    <section class="wk-card mb-4">
+        <h2 class="font-bold">Exercise progress</h2>
+        {% if logged_exercises %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+            <select id="ex-select" class="wk-select" aria-label="Exercise">
+                {% for e in logged_exercises %}<option value="{{ e.id }}">{{ e.name }} ({{ e.sessions }})</option>{% endfor %}
+            </select>
+            <div class="wk-seg" id="metric-seg" style="grid-template-columns:1fr 1fr" role="radiogroup" aria-label="Metric">
+                <button type="button" data-metric="e1rm" class="active" role="radio" aria-checked="true">Est. 1-rep max</button>
+                <button type="button" data-metric="top_load" role="radio" aria-checked="false">Heaviest set</button>
+            </div>
+        </div>
+        <p class="wk-subtle mt-2" id="ex-caption"></p>
+        <div class="wk-chart mt-2"><canvas id="ex-trend" role="img" aria-label="Exercise trend over time"></canvas></div>
+        <h3 class="wk-section-title mt-4" id="ex-volume-title">Volume per workout</h3>
+        <div class="wk-chart wk-chart-sm"><canvas id="ex-volume" role="img" aria-label="Volume per workout"></canvas></div>
+        <details class="mt-3">
+            <summary class="wk-subtle cursor-pointer">Show as table</summary>
+            <div class="overflow-x-auto mt-2"><table class="wk-table" id="ex-table"></table></div>
+        </details>
+        {% else %}
+        <div class="wk-empty">Log a few workouts and your progress for each exercise shows up here.</div>
+        {% endif %}
+    </section>
+
+    <section class="wk-card mb-4">
+        <h2 class="font-bold">Total weight moved per week</h2>
+        <p class="wk-subtle">Weight × reps for every checked set, including bodyweight. Last 12 weeks.</p>
+        <div class="wk-chart mt-2"><canvas id="weekly-volume" role="img" aria-label="Weekly volume, last 12 weeks"></canvas></div>
+        <details class="mt-3">
+            <summary class="wk-subtle cursor-pointer">Show as table</summary>
+            <div class="overflow-x-auto mt-2"><table class="wk-table" id="weekly-table"></table></div>
+        </details>
+    </section>
+
+    <section class="wk-card mb-4">
+        <h2 class="font-bold">Sets by muscle group</h2>
+        <p class="wk-subtle">Checked sets, last 28 days.</p>
+        <div id="muscle-wrap" class="wk-chart mt-2"><canvas id="muscle-chart" role="img" aria-label="Sets per muscle group, last 28 days"></canvas></div>
+        <div id="muscle-empty" class="wk-empty hidden">No strength sets in the last 28 days.</div>
+    </section>
+
+    <section class="wk-card mb-4 hidden" id="cardio-section">
+        <h2 class="font-bold">Cardio minutes per week</h2>
+        <div class="wk-chart wk-chart-sm mt-2"><canvas id="cardio-chart" role="img" aria-label="Cardio minutes per week"></canvas></div>
+    </section>
+</div>
+
+<script>
+    const WK_URLS = {
+        summary: "{{ url_for('workout_summary_api') }}",
+        exercise: "{{ url_for('workout_exercise_api', exercise_id=0) }}".replace(/0$/, '')
+    };
+</script>
+<script src="{{ url_for('static', filename='js/workouts.js') }}?v={{ range(1, 10000) | random }}"></script>
+<script src="{{ url_for('static', filename='js/workout_progress.js') }}?v={{ range(1, 10000) | random }}"></script>
+{% endblock %}

@@ -1,0 +1,12 @@
+<!-- Exercise picker bottom sheet (driven by WK.openPicker in workouts.js) -->
+<div id="wk-picker" class="wk-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wk-picker-title">
+    <div class="wk-sheet">
+        <div class="flex items-center justify-between">
+            <h2 id="wk-picker-title" class="text-lg font-bold">Add exercise</h2>
+            <button type="button" class="wk-icon-btn" data-close aria-label="Close"><span class="material-symbols-outlined">close</span></button>
+        </div>
+        <input type="search" id="wk-picker-search" class="wk-input mt-3" placeholder="Search exercises" autocomplete="off">
+        <div id="wk-picker-list" class="wk-sheet-list"></div>
+        <a href="{{ url_for('workout_exercises') }}" class="wk-subtle mt-3 underline">Missing one? Add it to your exercise library</a>
+    </div>
+</div>

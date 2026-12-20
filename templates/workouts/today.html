@@ -1,0 +1,136 @@
+{% extends "layout.html" %}
+{% block title %}Workouts · AppStack{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    {% include 'workouts/_tabs.html' %}
+
+    <div class="flex items-end justify-between mb-3">
+        <div>
+            <div class="wk-subtle">{{ today.strftime('%A, %B') }} {{ today.day }}</div>
+            <h1 class="wk-heading">Today</h1>
+        </div>
+    </div>
+
+    <!-- Today's plan: the in-app reminder -->
+    <section class="wk-card mb-4" aria-labelledby="today-title">
+        <h2 id="today-title" class="sr-only">Today's workouts</h2>
+        {% if today_items %}
+            {% for item in today_items %}
+            <div class="wk-today-item">
+                <div class="min-w-0">
+                    <div class="wk-today-name truncate">{{ item.name }}</div>
+                    {% if item.status == 'done' %}
+                        <span class="wk-pill wk-pill-done"><span class="material-symbols-outlined">check</span>Done</span>
+                    {% elif item.status == 'in_progress' %}
+                        <span class="wk-pill wk-pill-progress">In progress</span>
+                    {% else %}
+                        <span class="wk-pill wk-pill-todo">Scheduled</span>
+                    {% endif %}
+                    {% if not item.scheduled %}<span class="wk-pill wk-pill-muted">Extra</span>{% endif %}
+                </div>
+                {% if item.session_id %}
+                    <a href="{{ url_for('workout_session', session_id=item.session_id) }}" class="wk-btn {{ 'wk-btn-ghost' if item.status == 'done' else 'wk-btn-primary' }}">
+                        {{ 'View' if item.status == 'done' else 'Resume' }}
+                    </a>
+                {% else %}
+                    <form method="post" action="{{ url_for('workout_start') }}">
+                        <input type="hidden" name="template_id" value="{{ item.template_id }}">
+                        <button type="submit" class="wk-btn wk-btn-primary">
+                            <span class="material-symbols-outlined">play_arrow</span>Start
+                        </button>
+                    </form>
+                {% endif %}
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="flex items-center justify-between gap-3">
+                <div>
+                    <div class="wk-today-name">Rest day</div>
+                    <div class="wk-subtle">Nothing scheduled.{% if not plans %} Create a plan to get reminders here.{% endif %}</div>
+                </div>
+                {% if not plans %}
+                <a href="{{ url_for('workout_plan_edit') }}" class="wk-btn wk-btn-primary">New plan</a>
+                {% endif %}
+            </div>
+        {% endif %}
+    </section>
+
+    <!-- Log a workout (today or a past date) -->
+    <section class="wk-card mb-4">
+        <h2 class="wk-section-title">Log a workout</h2>
+        <form method="post" action="{{ url_for('workout_start') }}" class="grid grid-cols-2 gap-2">
+            <div>
+                <label for="log-date" class="wk-label">Date</label>
+                <input type="date" id="log-date" name="date" class="wk-input" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required>
+            </div>
+            <div>
+                <label for="log-plan" class="wk-label">From plan</label>
+                <select id="log-plan" name="template_id" class="wk-select">
+                    <option value="">Blank workout</option>
+                    {% for p in plans %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="wk-btn wk-btn-ghost col-span-2">
+                <span class="material-symbols-outlined">add</span>Start logging
+            </button>
+        </form>
+    </section>
+
+    <!-- This week -->
+    <section class="mb-4">
+        <h2 class="wk-section-title">This week</h2>
+        <div class="wk-tiles">
+            <div class="wk-tile"><div class="wk-tile-value">{{ week.workouts }}</div><div class="wk-tile-label">Workouts</div></div>
+            <div class="wk-tile"><div class="wk-tile-value">{{ '{:,}'.format(week.volume) }}</div><div class="wk-tile-label">lb moved</div></div>
+            <div class="wk-tile"><div class="wk-tile-value">{{ week.cardio_min }}</div><div class="wk-tile-label">Cardio min</div></div>
+        </div>
+    </section>
+
+    <!-- Next 7 days -->
+    <section class="mb-4">
+        <h2 class="wk-section-title">Coming up</h2>
+        <div class="wk-week">
+            {% for d in upcoming %}
+            <div class="wk-day">
+                <div class="wk-day-dow">{{ d.date.strftime('%a') }}</div>
+                <div class="wk-day-num">{{ d.date.day }}</div>
+                {% if d.names %}
+                    {% for n in d.names %}<div class="wk-day-plan">{{ n }}</div>{% endfor %}
+                {% else %}
+                    <div class="wk-day-rest">Rest</div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <!-- Recent -->
+    <section class="wk-card">
+        <div class="flex items-center justify-between">
+            <h2 class="wk-section-title mb-0">Recent workouts</h2>
+            {% if recent %}<a href="{{ url_for('workout_history') }}" class="text-sm text-primary font-semibold">See all</a>{% endif %}
+        </div>
+        {% if recent %}
+            <div class="mt-2">
+            {% for s in recent %}
+                {% set t = totals[s.id] %}
+                <a href="{{ url_for('workout_session', session_id=s.id) }}" class="wk-row">
+                    <div class="min-w-0">
+                        <div class="wk-row-title truncate">{{ s.name }}</div>
+                        <div class="wk-subtle">{{ s.date }}{% if not s.completed %} · not finished{% endif %}</div>
+                    </div>
+                    <div class="text-right wk-num">
+                        {% if t.volume %}<div class="font-bold">{{ '{:,}'.format(t.volume) }} lb</div>{% endif %}
+                        <div class="wk-subtle">{{ t.sets }} sets{% if t.cardio_min %} · {{ t.cardio_min|round|int }} min{% endif %}</div>
+                    </div>
+                </a>
+            {% endfor %}
+            </div>
+        {% else %}
+            <div class="wk-empty">No workouts logged yet.</div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{# Compact reminder of today's scheduled workouts, shown on the Food dashboard. #}
+{% if workout_today %}
+{% set pending = workout_today|selectattr('status', 'ne', 'done')|list %}
+<a href="{{ url_for('workouts') }}" class="wk-banner {% if not pending %}is-done{% endif %} mb-6">
+    <span class="wk-banner-icon"><span class="material-symbols-outlined">{{ 'fitness_center' if pending else 'check' }}</span></span>
+    <span class="flex-1 min-w-0">
+        <span class="block text-xs font-bold uppercase tracking-wider text-gray-500">{{ "Today's workout" if workout_today|length == 1 else "Today's workouts" }}</span>
+        <span class="block font-bold truncate">{{ workout_today|map(attribute='name')|join(' · ') }}</span>
+    </span>
+    {% if pending %}
+        <span class="wk-btn wk-btn-primary wk-btn-sm">{{ 'Resume' if pending[0].status == 'in_progress' else 'Start' }}</span>
+    {% else %}
+        <span class="wk-pill wk-pill-done"><span class="material-symbols-outlined">check</span>Done</span>
+    {% endif %}
+</a>
+{% endif %}

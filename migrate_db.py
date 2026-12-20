@@ -3,6 +3,8 @@ import sqlite3
 import os
 import sys
 
+from workout_schema import WORKOUT_TABLES_SQL
+
 def migrate_database(db_path):
     """
     Migrate the database to the latest schema.
@@ -12,6 +14,8 @@ def migrate_database(db_path):
     2. calorie_goal and protein_goal columns to users table
     3. weight_goal and weight_unit columns to users table
     4. weight_logs table
+    5. poker history tables
+    6. workout planner tables (exercises, workout_templates, workout_sessions, ...)
     """
     print(f"Starting migration of database at {db_path}")
     
@@ -155,6 +159,13 @@ def migrate_database(db_path):
                                           WHERE id = poker_session_players.session_id)
                          WHERE joined_at IS NULL""")
             print("Backfilled joined_at where missing")
+
+        # 9. Workout planner tables. The app also creates these on first use,
+        #    so this step is a safety net rather than a requirement. Run one
+        #    statement at a time: executescript() would commit mid-transaction.
+        for statement in filter(None, (q.strip() for q in WORKOUT_TABLES_SQL.split(';'))):
+            c.execute(statement)
+        print("Created workout planner tables if they didn't exist")
 
         # Commit the transaction
         conn.commit()

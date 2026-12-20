@@ -13,7 +13,7 @@ def test_dashboard_route(client, auth):
     # Now test the dashboard route
     response = client.get('/dashboard')
     assert response.status_code == 200
-    assert b'Dashboard' in response.data
+    assert b'Food' in response.data  # nav label (was "Dashboard")
     assert b'Daily Summary' in response.data
     assert b'Quick Add' in response.data
 

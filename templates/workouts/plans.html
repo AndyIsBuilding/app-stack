@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}Plans · Workouts{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    {% include 'workouts/_tabs.html' %}
+    <div class="flex items-center justify-between mb-3">
+        <h1 class="wk-heading">Plans</h1>
+        <a href="{{ url_for('workout_plan_edit') }}" class="wk-btn wk-btn-primary"><span class="material-symbols-outlined">add</span>New plan</a>
+    </div>
+
+    {% if plans %}
+        <div class="grid gap-3">
+        {% for p in plans %}
+            <article class="wk-card">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <h2 class="text-lg font-bold truncate">{{ p.name }}</h2>
+                        <div class="wk-subtle"><span class="material-symbols-outlined align-middle" style="font-size:16px">event_repeat</span> {{ p.schedule }}</div>
+                    </div>
+                    <a href="{{ url_for('workout_plan_edit', template_id=p.id) }}" class="wk-btn wk-btn-ghost wk-btn-sm">Edit</a>
+                </div>
+                {% if p.next_dates %}
+                <div class="mt-2 text-sm">
+                    <span class="wk-subtle">Next:</span>
+                    {% for d in p.next_dates %}
+                        <span class="wk-tag">{{ 'Today' if d == today else d.strftime('%a %b') ~ ' ' ~ d.day }}</span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <p class="text-sm mt-2 text-gray-600">
+                    {% if p.exercises %}{{ p.exercises|join(' · ') }}{% else %}<span class="wk-subtle">No exercises yet</span>{% endif %}
+                </p>
+                <form method="post" action="{{ url_for('workout_start') }}" class="mt-3">
+                    <input type="hidden" name="template_id" value="{{ p.id }}">
+                    <button type="submit" class="wk-btn wk-btn-ghost wk-btn-sm"><span class="material-symbols-outlined">play_arrow</span>Start now</button>
+                </form>
+            </article>
+        {% endfor %}
+        </div>
+    {% else %}
+        <div class="wk-card wk-empty">
+            <p class="mb-3">A plan is a list of exercises with target sets and reps, plus an optional schedule,
+            for example "Upper Body every 3 days" or "Legs every Monday and Thursday".</p>
+            <a href="{{ url_for('workout_plan_edit') }}" class="wk-btn wk-btn-primary">Create your first plan</a>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

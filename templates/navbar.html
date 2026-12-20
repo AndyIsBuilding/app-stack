@@ -1,13 +1,20 @@
-{% if request.endpoint == 'dashboard' %}
-<!-- Dashboard Navbar with Stats -->
+{# One list of sections drives both the desktop top links and the mobile bottom tab bar. #}
+{% set ep = request.endpoint or '' %}
+{% set nav_items = [
+    {'label': 'Food', 'icon': 'restaurant', 'url': url_for('dashboard'), 'active': ep == 'dashboard'},
+    {'label': 'Workouts', 'icon': 'fitness_center', 'url': url_for('workouts'), 'active': ep.startswith('workout'), 'badge': workout_pending_count|default(0)},
+    {'label': 'History', 'icon': 'calendar_month', 'url': url_for('history'), 'active': ep in ['history', 'edit_history']},
+    {'label': 'Poker', 'icon': 'playing_cards', 'url': url_for('poker'), 'active': ep.startswith('poker')},
+    {'label': 'Settings', 'icon': 'settings', 'url': url_for('settings'), 'active': ep == 'settings'},
+] %}
+
 <nav class="navbar">
     <div class="container mx-auto px-4">
-        <!-- Top bar with logo and menu button -->
         <div class="flex items-center justify-between h-16 relative">
-            <!-- Logo -->
-            <div class="text-xl font-bold text-primary">AppStack</div>
+            <a href="{{ url_for('index') }}" class="text-xl font-bold text-primary">AppStack</a>
 
-            <!-- Nutrition Stats - Hidden on mobile -->
+            {% if ep == 'dashboard' %}
+            <!-- Nutrition stats (desktop) -->
             <div class="navbar-stats hidden md:flex">
                 <div>
                     <div class="text-sm text-gray-600">Calories</div>
@@ -18,10 +25,8 @@
                         </span>
                     </div>
                     <div class="progress-container">
-                        <div id="calorie-progress" 
-                             class="progress-bar-calories" 
-                             data-percentage="{{ ((total_calories/current_user.calorie_goal * 100)|round) if total_calories <= current_user.calorie_goal else 100 }}">
-                        </div>
+                        <div id="calorie-progress" class="progress-bar-calories"
+                             data-percentage="{{ ((total_calories/current_user.calorie_goal * 100)|round) if total_calories <= current_user.calorie_goal else 100 }}"></div>
                     </div>
                 </div>
                 <div>
@@ -33,33 +38,34 @@
                         </span>
                     </div>
                     <div class="progress-container">
-                        <div id="protein-progress" 
-                             class="progress-bar-protein" 
-                             data-percentage="{{ ((total_protein/current_user.protein_goal * 100)|round) if total_protein <= current_user.protein_goal else 100 }}">
-                        </div>
+                        <div id="protein-progress" class="progress-bar-protein"
+                             data-percentage="{{ ((total_protein/current_user.protein_goal * 100)|round) if total_protein <= current_user.protein_goal else 100 }}"></div>
                     </div>
                 </div>
             </div>
+            {% endif %}
 
-            <!-- Navigation Links - Desktop Dashboard Route -->
+            <!-- Desktop links -->
             <div class="hidden md:flex space-x-0">
-                <a href="{{ url_for('dashboard') }}" class="nav-link {% if request.endpoint == 'dashboard' %}text-primary border-b-2 border-primary{% endif %}">Dashboard</a>
-                <a href="{{ url_for('history') }}" class="nav-link {% if request.endpoint == 'history' %}text-primary border-b-2 border-primary{% endif %}">History</a>
-                <a href="{{ url_for('poker') }}" class="nav-link {% if request.endpoint == 'poker' %}text-primary border-b-2 border-primary{% endif %}">Poker</a>
-                <a href="{{ url_for('settings') }}" class="nav-link {% if request.endpoint == 'settings' %}text-primary border-b-2 border-primary{% endif %}">Settings</a>
-                <a href="{{ url_for('logout') }}" class="nav-link">Logout</a>
+                {% if current_user.is_authenticated %}
+                    {% for item in nav_items %}
+                    <a href="{{ item.url }}" class="nav-link relative {% if item.active %}text-primary border-b-2 border-primary{% endif %}">
+                        {{ item.label }}{% if item.badge %}<span class="nav-badge-inline" aria-label="{{ item.badge }} to do today">{{ item.badge }}</span>{% endif %}
+                    </a>
+                    {% endfor %}
+                    <a href="{{ url_for('logout') }}" class="nav-link">Logout</a>
+                {% else %}
+                    <a href="{{ url_for('login') }}" class="nav-link {% if ep == 'login' %}text-primary border-b-2 border-primary{% endif %}">Login</a>
+                {% endif %}
             </div>
 
-            <!-- Mobile menu button -->
-            <button type="button" id="mobile-menu-button" class="md:hidden inline-flex items-center justify-center p-2 rounded-md text-gray-700 hover:text-gray-900 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500">
-                <span class="sr-only">Open main menu</span>
-                <svg class="block h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-            </button>
+            {% if not current_user.is_authenticated %}
+            <a href="{{ url_for('login') }}" class="md:hidden nav-link {% if ep == 'login' %}text-primary{% endif %}">Login</a>
+            {% endif %}
         </div>
 
-        <!-- Nutrition Stats - Visible on mobile -->
+        {% if ep == 'dashboard' %}
+        <!-- Nutrition stats (mobile) -->
         <div class="navbar-mobile-stats md:hidden">
             <div class="grid grid-cols-2 gap-4">
                 <div>
@@ -71,10 +77,8 @@
                         </span>
                     </div>
                     <div class="progress-container">
-                        <div id="mobile-calorie-progress" 
-                             class="progress-bar-calories" 
-                             data-percentage="{{ ((total_calories/current_user.calorie_goal * 100)|round) if total_calories <= current_user.calorie_goal else 100 }}">
-                        </div>
+                        <div id="mobile-calorie-progress" class="progress-bar-calories"
+                             data-percentage="{{ ((total_calories/current_user.calorie_goal * 100)|round) if total_calories <= current_user.calorie_goal else 100 }}"></div>
                     </div>
                 </div>
                 <div>
@@ -86,75 +90,28 @@
                         </span>
                     </div>
                     <div class="progress-container">
-                        <div id="mobile-protein-progress" 
-                             class="progress-bar-protein" 
-                             data-percentage="{{ ((total_protein/current_user.protein_goal * 100)|round) if total_protein <= current_user.protein_goal else 100 }}">
-                        </div>
+                        <div id="mobile-protein-progress" class="progress-bar-protein"
+                             data-percentage="{{ ((total_protein/current_user.protein_goal * 100)|round) if total_protein <= current_user.protein_goal else 100 }}"></div>
                     </div>
                 </div>
             </div>
         </div>
-
-        <!-- Mobile menu dropdown -->
-        <div id="mobile-menu" class="hidden md:hidden">
-            <div class="px-2 pt-2 pb-3 space-y-1 border-t border-gray-200">
-                <a href="{{ url_for('dashboard') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'dashboard' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Dashboard</a>
-                <a href="{{ url_for('history') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'history' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">History</a>
-                <a href="{{ url_for('poker') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'poker' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Poker</a>
-                <a href="{{ url_for('settings') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'settings' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Settings</a>
-                <a href="{{ url_for('logout') }}" class="block px-3 py-2 rounded-md text-base font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-50">Logout</a>
-            </div>
-        </div>
+        {% endif %}
     </div>
 </nav>
-<div class="mt-16"></div> <!-- Add this line to create space below the navbar -->
-{% else %}
-<!-- Regular Navbar for other pages -->
-<nav class="navbar">
-    <div class="container mx-auto px-4">
-        <div class="flex justify-between items-center h-16 relative">
-            <div class="text-xl font-bold text-primary">AppStack</div>
-            <div class="hidden md:flex space-x-0">
-                {% if current_user.is_authenticated %}
-                <a href="{{ url_for('dashboard') }}" class="nav-link {% if request.endpoint == 'dashboard' %}text-primary border-b-2 border-primary{% endif %}">Dashboard</a>
-                <a href="{{ url_for('history') }}" class="nav-link {% if request.endpoint == 'history' %}text-primary border-b-2 border-primary{% endif %}">History</a>
-                <a href="{{ url_for('poker') }}" class="nav-link {% if request.endpoint == 'poker' %}text-primary border-b-2 border-primary{% endif %}">Poker</a>
-                <a href="{{ url_for('settings') }}" class="nav-link {% if request.endpoint == 'settings' %}text-primary border-b-2 border-primary{% endif %}">Settings</a>
-                <a href="{{ url_for('logout') }}" class="nav-link">Logout</a>
-                {% else %}
-                <a href="{{ url_for('login') }}" class="nav-link {% if request.endpoint == 'login' %}text-primary border-b-2 border-primary{% endif %}">Login</a>
-                {% endif %}
-            </div>
-            
-            <!-- Mobile menu button -->
-            <button type="button" id="mobile-menu-button" class="md:hidden inline-flex items-center justify-center p-2 rounded-md text-gray-700 hover:text-gray-900 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500" aria-controls="mobile-menu" aria-expanded="false">
-                <span class="sr-only">Open main menu</span>
-                <!-- Icon when menu is closed -->
-                <svg class="block h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-                <!-- Icon when menu is open -->
-                <svg class="hidden h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-            </button>
-        </div>
+<div class="mt-16"></div>
 
-        <!-- Mobile menu -->
-        <div id="mobile-menu" class="hidden md:hidden">
-            <div class="px-2 pt-2 pb-3 space-y-1 border-t border-gray-200">
-                {% if current_user.is_authenticated %}
-                <a href="{{ url_for('dashboard') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'dashboard' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Dashboard</a>
-                <a href="{{ url_for('history') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'history' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">History</a>
-                <a href="{{ url_for('poker') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'poker' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Poker</a>
-                <a href="{{ url_for('settings') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'settings' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Settings</a>
-                <a href="{{ url_for('logout') }}" class="block px-3 py-2 rounded-md text-base font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-50">Logout</a>
-                {% else %}
-                <a href="{{ url_for('login') }}" class="block px-3 py-2 rounded-md text-base font-medium {% if request.endpoint == 'login' %}text-primary border-l-4 border-primary bg-gray-50{% else %}text-gray-700 hover:text-gray-900 hover:bg-gray-50{% endif %}">Login</a>
-                {% endif %}
-            </div>
-        </div>
-    </div>
+{% if current_user.is_authenticated %}
+<!-- Mobile bottom tab bar -->
+<nav class="tab-bar md:hidden" aria-label="Main">
+    {% for item in nav_items %}
+    <a href="{{ item.url }}" class="tab-bar-item {% if item.active %}active{% endif %}" {% if item.active %}aria-current="page"{% endif %}>
+        <span class="tab-bar-icon">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+            {% if item.badge %}<span class="tab-badge" aria-label="{{ item.badge }} to do today">{{ item.badge }}</span>{% endif %}
+        </span>
+        <span class="tab-bar-label">{{ item.label }}</span>
+    </a>
+    {% endfor %}
 </nav>
-<div class="mt-16"></div> <!-- Add this line to create space below the navbar -->
 {% endif %}

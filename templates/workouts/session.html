@@ -1,0 +1,75 @@
+{% extends "layout.html" %}
+{% block title %}{{ session_data.name }} · Workouts{% endblock %}
+{% block navbar %}{% include 'navbar.html' %}{% endblock %}
+
+{% block content %}
+<div class="wk-page">
+    <div class="wk-savebar">
+        <div class="flex items-center gap-2">
+            <a href="{{ url_for('workouts') }}" class="wk-icon-btn" aria-label="Back to workouts"><span class="material-symbols-outlined">arrow_back</span></a>
+            <input id="wk-name" class="wk-input font-bold" style="min-height:40px" value="{{ session_data.name }}" maxlength="80" aria-label="Workout name">
+            <span id="wk-save-status" class="wk-save-status" aria-live="polite"></span>
+        </div>
+        <div class="flex items-center gap-2 mt-2">
+            <input id="wk-date" type="date" class="wk-input" style="min-height:40px;max-width:11rem" value="{{ session_data.date }}" max="{{ today }}" aria-label="Workout date">
+            <div class="flex-1 text-right wk-num">
+                <span class="font-bold" id="wk-total-volume">0</span> <span class="wk-subtle">lb</span>
+                <span class="wk-subtle">·</span> <span class="font-bold" id="wk-total-sets">0</span> <span class="wk-subtle">sets</span>
+                <span id="wk-total-cardio-wrap" class="hidden"><span class="wk-subtle">·</span> <span class="font-bold" id="wk-total-cardio">0</span> <span class="wk-subtle">min</span></span>
+            </div>
+        </div>
+    </div>
+
+    <div id="wk-bw-note" class="wk-note mb-3 hidden">
+        No bodyweight logged yet, so bodyweight exercises only count added weight.
+        <a href="{{ url_for('settings') }}" class="underline font-semibold">Log your weight in Settings</a>.
+    </div>
+
+    <div id="wk-exercises"></div>
+
+    <button type="button" id="wk-add-exercise" class="wk-btn wk-btn-ghost wk-btn-block mt-3">
+        <span class="material-symbols-outlined">add</span>Add exercise
+    </button>
+
+    <div class="mt-4">
+        <label for="wk-notes" class="wk-label">Notes</label>
+        <textarea id="wk-notes" class="wk-textarea" rows="2" maxlength="1000" placeholder="How did it feel?">{{ session_data.notes or '' }}</textarea>
+    </div>
+
+    <button type="button" id="wk-finish" class="wk-btn wk-btn-primary wk-btn-block mt-4" style="min-height:52px">
+        <span class="material-symbols-outlined">flag</span><span id="wk-finish-label">Finish workout</span>
+    </button>
+
+    <form method="post" action="{{ url_for('workout_session_delete', session_id=session_data.id) }}" class="mt-6 text-center"
+          onsubmit="return confirm('Delete this workout and all its sets?')">
+        <button type="submit" class="wk-btn wk-btn-danger wk-btn-sm">Delete workout</button>
+    </form>
+</div>
+
+{% include 'workouts/_picker.html' %}
+
+<!-- Finish with unchecked sets -->
+<div id="wk-finish-sheet" class="wk-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="wk-finish-title">
+    <div class="wk-sheet">
+        <h2 id="wk-finish-title" class="text-lg font-bold"><span id="wk-pending-count"></span> not checked off</h2>
+        <p class="wk-subtle mt-1">Only checked sets count toward your stats.</p>
+        <div class="grid gap-2 mt-4">
+            <button type="button" class="wk-btn wk-btn-primary" data-finish="mark">Mark them done and finish</button>
+            <button type="button" class="wk-btn wk-btn-ghost" data-finish="drop">Remove them and finish</button>
+            <button type="button" class="wk-btn wk-btn-ghost" data-finish="cancel">Keep logging</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const WK_SESSION = {{ session_data|tojson }};
+    const WK_LIBRARY = {{ library|tojson }};
+    const WK_EQUIPMENT = {{ equipment_options|tojson }};
+    const WK_URLS = {
+        save: "{{ url_for('workout_session_save', session_id=session_data.id) }}",
+        done: "{{ url_for('workouts') }}"
+    };
+</script>
+<script src="{{ url_for('static', filename='js/workouts.js') }}?v={{ range(1, 10000) | random }}"></script>
+<script src="{{ url_for('static', filename='js/workout_session.js') }}?v={{ range(1, 10000) | random }}"></script>
+{% endblock %}

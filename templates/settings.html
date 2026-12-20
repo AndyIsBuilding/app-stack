@@ -269,8 +269,15 @@
                 <a href="{{ url_for('dashboard') }}" class="mt-4 inline-block bg-[#274C77] text-white py-2 px-4 rounded-md hover:bg-[#1F3C5E]">Go to Dashboard</a>
             </div>
             {% endif %}
-            
+
         </div>
+        </div>
+
+        <!-- Logout lives here on mobile now that navigation is a bottom tab bar -->
+        <div class="md:hidden mb-8">
+            <a href="{{ url_for('logout') }}" class="wk-btn wk-btn-ghost wk-btn-block">
+                <span class="material-symbols-outlined">logout</span>Log out
+            </a>
         </div>
     </div>
 </div>

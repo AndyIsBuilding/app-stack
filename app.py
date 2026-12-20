@@ -9,6 +9,11 @@ import io
 import os
 import logging
 from typing import NamedTuple
+from workout_schema import (
+    KG_TO_LBS, EQUIPMENT_OPTIONS, CARDIO_EQUIPMENT, MUSCLE_GROUPS,
+    create_workout_tables, seed_exercises, parse_weekdays, is_scheduled_on,
+    describe_schedule, effective_load, estimated_1rm,
+)
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG if os.environ.get('DEBUG') else logging.INFO)
@@ -314,6 +319,9 @@ def init_db():
                   created_at TEXT NOT NULL,
                   FOREIGN KEY (session_id) REFERENCES poker_sessions(id))''')
 
+    # Workout planner tables
+    create_workout_tables(conn)
+
     conn.commit()
     conn.close()
 
@@ -353,8 +361,18 @@ def dashboard():
     foods = c.fetchall()
     
     conn.close()
+
+    # Today's scheduled workouts, as an in-app reminder on the page opened daily
+    try:
+        wconn = workout_db()
+        workout_today = workout_day_plan(wconn, current_user.id, get_local_date())
+        wconn.close()
+    except sqlite3.Error:
+        logger.exception("Could not load today's workouts for the dashboard")
+        workout_today = []
     
     return render_template('dashboard.html', 
+                          workout_today=workout_today,
                           daily_log=daily_log,
                           total_calories=total_calories,
                           total_protein=total_protein,
@@ -2722,6 +2740,789 @@ def update_poker_player_notes():
     conn.commit()
     conn.close()
     return jsonify({'success': True, 'toast': {'message': 'Notes saved', 'category': 'success'}})
+
+
+
+# =====================================================================
+# WORKOUT PLANNER
+# Plans (templates + an optional repeating schedule), logged sessions with
+# per-set detail, and progress stats. Schema lives in workout_schema.py.
+# =====================================================================
+
+_workout_schema_ready = set()
+
+
+def workout_db():
+    """Open a connection with dict-like rows; create workout tables on first use.
+
+    Creating the tables lazily means a push-to-deploy that skips migrate_db.py
+    still works.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    if DB_PATH not in _workout_schema_ready:
+        create_workout_tables(conn)
+        conn.commit()
+        _workout_schema_ready.add(DB_PATH)
+    return conn
+
+
+def ensure_exercise_library(conn, user_id):
+    """Seed the starter exercises the first time a user opens the planner."""
+    if conn.execute("SELECT 1 FROM exercises WHERE user_id = ? LIMIT 1", (user_id,)).fetchone() is None:
+        seed_exercises(conn, user_id, datetime.now().isoformat(timespec='seconds'))
+        conn.commit()
+
+
+def _now_iso():
+    return datetime.now().isoformat(timespec='seconds')
+
+
+def _parse_iso_date(value):
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _num(value, cast=float):
+    """Parse a number from JSON/form input; blanks and junk become None."""
+    if value is None or value == '':
+        return None
+    try:
+        n = cast(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def bodyweight_lbs_on(conn, user_id, day_iso):
+    """Latest logged bodyweight on or before a date (else the earliest after), in lbs."""
+    row = conn.execute("""SELECT weight FROM weight_logs WHERE user_id = ? AND date <= ?
+                          ORDER BY date DESC LIMIT 1""", (user_id, day_iso)).fetchone()
+    if row is None:
+        row = conn.execute("""SELECT weight FROM weight_logs WHERE user_id = ?
+                              ORDER BY date ASC LIMIT 1""", (user_id,)).fetchone()
+    return round(row[0] * KG_TO_LBS, 1) if row and row[0] else None
+
+
+def templates_scheduled_on(conn, user_id, day):
+    rows = conn.execute("""SELECT * FROM workout_templates
+                           WHERE user_id = ? AND archived = 0 AND schedule_type != 'none'
+                           ORDER BY name""", (user_id,)).fetchall()
+    return [r for r in rows if is_scheduled_on(r['schedule_type'], r['schedule_weekdays'],
+                                               r['schedule_interval'], r['schedule_start'], day)]
+
+
+def workout_day_plan(conn, user_id, day):
+    """What's on for a day: scheduled plans with their status, plus ad-hoc sessions.
+
+    Each item: {template_id, name, status: todo|in_progress|done, session_id}
+    """
+    day_iso = day.isoformat()
+    sessions = conn.execute("""SELECT id, template_id, name, completed FROM workout_sessions
+                               WHERE user_id = ? AND date = ? ORDER BY id""",
+                            (user_id, day_iso)).fetchall()
+    items, used = [], set()
+    for t in templates_scheduled_on(conn, user_id, day):
+        match = next((s for s in sessions if s['template_id'] == t['id'] and s['id'] not in used), None)
+        if match:
+            used.add(match['id'])
+        items.append({
+            'template_id': t['id'],
+            'name': t['name'],
+            'scheduled': True,
+            'status': ('done' if match['completed'] else 'in_progress') if match else 'todo',
+            'session_id': match['id'] if match else None,
+        })
+    for s in sessions:
+        if s['id'] not in used:
+            items.append({'template_id': s['template_id'], 'name': s['name'], 'scheduled': False,
+                          'status': 'done' if s['completed'] else 'in_progress', 'session_id': s['id']})
+    return items
+
+
+@app.context_processor
+def inject_workout_badge():
+    """Number of today's scheduled workouts not finished yet, for the nav badge."""
+    try:
+        if not current_user.is_authenticated:
+            return {}
+        conn = workout_db()
+        try:
+            pending = sum(1 for i in workout_day_plan(conn, current_user.id, get_local_date())
+                          if i['status'] != 'done')
+        finally:
+            conn.close()
+        return {'workout_pending_count': pending}
+    except Exception:  # the nav badge must never break a page
+        logger.exception("workout badge failed")
+        return {}
+
+
+def _session_stat_rows(conn, user_id, where='', params=()):
+    """Done sets joined with their exercise and session, for stats."""
+    return conn.execute(f"""
+        SELECT ws.id AS session_id, ws.date, ws.name AS session_name, ws.bodyweight_lbs,
+               wse.id AS wse_id, wse.equipment,
+               e.id AS exercise_id, e.name AS exercise_name, e.kind, e.muscle_group,
+               e.is_bodyweight, e.bodyweight_pct,
+               s.weight, s.reps, s.duration_min, s.distance_mi, s.intensity
+        FROM workout_sets s
+        JOIN workout_session_exercises wse ON s.session_exercise_id = wse.id
+        JOIN workout_sessions ws ON wse.session_id = ws.id
+        JOIN exercises e ON wse.exercise_id = e.id
+        WHERE ws.user_id = ? AND s.done = 1 {where}
+        ORDER BY ws.date, ws.id, wse.position, s.set_number""", (user_id, *params)).fetchall()
+
+
+def _set_volume(row):
+    if row['kind'] != 'strength' or not row['reps']:
+        return 0
+    return effective_load(row['weight'], row['is_bodyweight'], row['bodyweight_pct'],
+                          row['bodyweight_lbs']) * row['reps']
+
+
+def session_totals(conn, user_id, session_ids):
+    """{session_id: {volume, sets, cardio_min, distance}} for done sets."""
+    totals = {sid: {'volume': 0, 'sets': 0, 'cardio_min': 0, 'distance': 0} for sid in session_ids}
+    if not session_ids:
+        return totals
+    marks = ','.join('?' * len(session_ids))
+    for r in _session_stat_rows(conn, user_id, f'AND ws.id IN ({marks})', tuple(session_ids)):
+        t = totals[r['session_id']]
+        if r['kind'] == 'strength':
+            t['sets'] += 1
+            t['volume'] += _set_volume(r)
+        else:
+            t['cardio_min'] += r['duration_min'] or 0
+            t['distance'] += r['distance_mi'] or 0
+    for t in totals.values():
+        t['volume'] = round(t['volume'])
+        t['cardio_min'] = round(t['cardio_min'], 1)
+        t['distance'] = round(t['distance'], 2)
+    return totals
+
+
+def _fmt_num(n):
+    if n is None:
+        return ''
+    return str(int(n)) if float(n).is_integer() else f'{n:g}'
+
+
+def summarize_sets(kind, sets):
+    """Short text like '3×10 @ 25 lb' or '2×8 @ 30, 1×6 @ 35' or '30 min · 3 mi'."""
+    if not sets:
+        return ''
+    if kind == 'cardio':
+        s = sets[0]
+        parts = []
+        if s['duration_min']:
+            parts.append(f"{_fmt_num(s['duration_min'])} min")
+        if s['distance_mi']:
+            parts.append(f"{_fmt_num(s['distance_mi'])} mi")
+        if s['intensity']:
+            parts.append(f"level {_fmt_num(s['intensity'])}")
+        return ' · '.join(parts)
+    groups = []
+    for s in sets:
+        key = (s['weight'], s['reps'])
+        if groups and groups[-1][0] == key:
+            groups[-1][1] += 1
+        else:
+            groups.append([key, 1])
+    out = []
+    for (weight, reps), count in groups:
+        text = f"{count}×{reps or 0}"
+        if weight:
+            text += f" @ {_fmt_num(weight)}"
+        out.append(text)
+    return ', '.join(out) + (' lb' if any(s['weight'] for s in sets) else '')
+
+
+def last_performance(conn, user_id, exercise_id, before_date, exclude_session_id=None, equipment=None):
+    """Done sets from the most recent earlier session that included this exercise.
+
+    Prefers a session that used the same equipment, since dumbbell and machine
+    numbers aren't comparable.
+    """
+    def query(match_equipment):
+        sql = """SELECT wse.id, ws.date, wse.equipment FROM workout_session_exercises wse
+                 JOIN workout_sessions ws ON wse.session_id = ws.id
+                 WHERE ws.user_id = ? AND wse.exercise_id = ? AND ws.date <= ? AND ws.id != ?
+                   AND EXISTS (SELECT 1 FROM workout_sets s WHERE s.session_exercise_id = wse.id AND s.done = 1)"""
+        params = [user_id, exercise_id, before_date, exclude_session_id or -1]
+        if match_equipment:
+            sql += " AND wse.equipment = ?"
+            params.append(equipment)
+        sql += " ORDER BY ws.date DESC, ws.id DESC LIMIT 1"
+        return conn.execute(sql, params).fetchone()
+
+    row = (query(True) if equipment else None) or query(False)
+    if row is None:
+        return None
+    sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity FROM workout_sets
+                           WHERE session_exercise_id = ? AND done = 1 ORDER BY set_number""",
+                        (row['id'],)).fetchall()
+    return {'date': row['date'], 'equipment': row['equipment'], 'sets': [dict(s) for s in sets]}
+
+
+def load_session(conn, session_id, user_id):
+    session_row = conn.execute("SELECT * FROM workout_sessions WHERE id = ? AND user_id = ?",
+                               (session_id, user_id)).fetchone()
+    if session_row is None:
+        return None
+    data = dict(session_row)
+    data['exercises'] = []
+    for wse in conn.execute("""SELECT wse.*, e.name, e.kind, e.muscle_group, e.is_bodyweight, e.bodyweight_pct
+                               FROM workout_session_exercises wse JOIN exercises e ON wse.exercise_id = e.id
+                               WHERE wse.session_id = ? ORDER BY wse.position, wse.id""", (session_id,)):
+        sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity, done
+                               FROM workout_sets WHERE session_exercise_id = ? ORDER BY set_number""",
+                            (wse['id'],)).fetchall()
+        last = last_performance(conn, user_id, wse['exercise_id'], data['date'], session_id, wse['equipment'])
+        data['exercises'].append({
+            'exercise_id': wse['exercise_id'],
+            'name': wse['name'],
+            'kind': wse['kind'],
+            'muscle_group': wse['muscle_group'],
+            'is_bodyweight': bool(wse['is_bodyweight']),
+            'bodyweight_pct': wse['bodyweight_pct'],
+            'equipment': wse['equipment'],
+            'notes': wse['notes'] or '',
+            'sets': [dict(s) | {'done': bool(s['done'])} for s in sets],
+            'last': ({'date': last['date'], 'equipment': last['equipment'],
+                      'summary': summarize_sets(wse['kind'], last['sets'])} if last else None),
+        })
+    return data
+
+
+def exercise_library(conn, user_id, include_archived=False):
+    sql = "SELECT * FROM exercises WHERE user_id = ?"
+    if not include_archived:
+        sql += " AND archived = 0"
+    rows = conn.execute(sql + " ORDER BY kind DESC, muscle_group, name", (user_id,)).fetchall()
+    return [dict(r) | {'is_bodyweight': bool(r['is_bodyweight']), 'archived': bool(r['archived'])} for r in rows]
+
+
+def _owned_exercises(conn, user_id, ids):
+    ids = [i for i in ids if isinstance(i, int)]
+    if not ids:
+        return {}
+    marks = ','.join('?' * len(ids))
+    rows = conn.execute(f"SELECT * FROM exercises WHERE user_id = ? AND id IN ({marks})",
+                        (user_id, *ids)).fetchall()
+    return {r['id']: r for r in rows}
+
+
+def _json_error(message, status=400):
+    return jsonify({'success': False, 'toast': {'message': message, 'category': 'error'}}), status
+
+
+# ---------------------------------------------------------------- pages
+
+@app.route('/workouts')
+@login_required
+def workouts():
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    today = get_local_date()
+    today_items = workout_day_plan(conn, current_user.id, today)
+
+    upcoming = []
+    for offset in range(1, 8):
+        day = today + timedelta(days=offset)
+        names = [t['name'] for t in templates_scheduled_on(conn, current_user.id, day)]
+        upcoming.append({'date': day, 'names': names})
+
+    recent = conn.execute("""SELECT id, name, date, completed FROM workout_sessions
+                             WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 6""",
+                          (current_user.id,)).fetchall()
+    totals = session_totals(conn, current_user.id, [r['id'] for r in recent])
+    plans = conn.execute("""SELECT id, name FROM workout_templates WHERE user_id = ? AND archived = 0
+                            ORDER BY name""", (current_user.id,)).fetchall()
+
+    week_start = today - timedelta(days=today.weekday())
+    week_ids = [r['id'] for r in conn.execute(
+        "SELECT id FROM workout_sessions WHERE user_id = ? AND date >= ? AND date <= ?",
+        (current_user.id, week_start.isoformat(), today.isoformat()))]
+    week_totals = session_totals(conn, current_user.id, week_ids).values()
+    week = {
+        'workouts': len(week_ids),
+        'volume': sum(t['volume'] for t in week_totals),
+        'cardio_min': round(sum(t['cardio_min'] for t in week_totals)),
+    }
+    conn.close()
+    return render_template('workouts/today.html', today=today, today_items=today_items, upcoming=upcoming,
+                           recent=recent, totals=totals, plans=plans, week=week)
+
+
+@app.route('/workouts/start', methods=['POST'])
+@login_required
+def workout_start():
+    """Create a session (from a plan or blank) for today or a past date, then open it."""
+    today = get_local_date()
+    day = _parse_iso_date(request.form.get('date')) or today
+    if day > today:
+        flash("Workouts can only be logged for today or earlier. Use a plan's schedule for future days.", 'error')
+        return redirect(url_for('workouts'))
+    template_id = request.form.get('template_id', type=int)
+
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    template = None
+    if template_id:
+        template = conn.execute("SELECT * FROM workout_templates WHERE id = ? AND user_id = ?",
+                                (template_id, current_user.id)).fetchone()
+        if template is None:
+            conn.close()
+            flash('Plan not found', 'error')
+            return redirect(url_for('workouts'))
+        # Resume instead of duplicating when today's session for this plan already exists.
+        existing = conn.execute("""SELECT id FROM workout_sessions WHERE user_id = ? AND template_id = ?
+                                   AND date = ? ORDER BY id LIMIT 1""",
+                                (current_user.id, template_id, day.isoformat())).fetchone()
+        if existing:
+            conn.close()
+            return redirect(url_for('workout_session', session_id=existing['id']))
+
+    now = _now_iso()
+    cur = conn.execute("""INSERT INTO workout_sessions
+                          (user_id, template_id, name, date, bodyweight_lbs, completed, created_at, updated_at)
+                          VALUES (?, ?, ?, ?, ?, 0, ?, ?)""",
+                       (current_user.id, template_id if template else None,
+                        template['name'] if template else 'Workout', day.isoformat(),
+                        bodyweight_lbs_on(conn, current_user.id, day.isoformat()), now, now))
+    session_id = cur.lastrowid
+
+    if template:
+        planned = conn.execute("""SELECT te.*, e.kind FROM workout_template_exercises te
+                                  JOIN exercises e ON te.exercise_id = e.id
+                                  WHERE te.template_id = ? ORDER BY te.position, te.id""",
+                               (template['id'],)).fetchall()
+        for pos, te in enumerate(planned):
+            wse_id = conn.execute("""INSERT INTO workout_session_exercises
+                                     (session_id, exercise_id, position, equipment) VALUES (?, ?, ?, ?)""",
+                                  (session_id, te['exercise_id'], pos, te['equipment'])).lastrowid
+            last = last_performance(conn, current_user.id, te['exercise_id'], day.isoformat(),
+                                    session_id, te['equipment'])
+            prev = last['sets'] if last else []
+            # Pre-fill with what you did last time (so progress carries forward),
+            # falling back to the plan's targets. Pre-filled sets start not-done.
+            if te['kind'] == 'cardio':
+                src = prev[0] if prev else {}
+                rows = [(None, None, src.get('duration_min') or te['target_duration'],
+                         src.get('distance_mi') or te['target_distance'],
+                         src.get('intensity') or te['target_intensity'])]
+            else:
+                count = te['target_sets'] or len(prev) or 3
+                rows = []
+                for i in range(count):
+                    p = prev[min(i, len(prev) - 1)] if prev else None
+                    rows.append((p['weight'] if p else te['target_weight'],
+                                 p['reps'] if p else te['target_reps'], None, None, None))
+            conn.executemany("""INSERT INTO workout_sets
+                                (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity, done)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
+                             [(wse_id, n + 1, *r) for n, r in enumerate(rows)])
+    conn.commit()
+    conn.close()
+    return redirect(url_for('workout_session', session_id=session_id))
+
+
+@app.route('/workouts/session/<int:session_id>')
+@login_required
+def workout_session(session_id):
+    conn = workout_db()
+    data = load_session(conn, session_id, current_user.id)
+    if data is None:
+        conn.close()
+        flash('Workout not found', 'error')
+        return redirect(url_for('workouts'))
+    library = exercise_library(conn, current_user.id)
+    conn.close()
+    return render_template('workouts/session.html', session_data=data, library=library,
+                           equipment_options=EQUIPMENT_OPTIONS, today=get_local_date().isoformat())
+
+
+@app.route('/workouts/session/<int:session_id>/save', methods=['POST'])
+@login_required
+def workout_session_save(session_id):
+    payload = request.get_json(silent=True) or {}
+    conn = workout_db()
+    row = conn.execute("SELECT id, date FROM workout_sessions WHERE id = ? AND user_id = ?",
+                       (session_id, current_user.id)).fetchone()
+    if row is None:
+        conn.close()
+        return _json_error('Workout not found', 404)
+
+    day = _parse_iso_date(payload.get('date')) or _parse_iso_date(row['date'])
+    if day > get_local_date():
+        conn.close()
+        return _json_error("A workout can't be dated in the future")
+    name = (payload.get('name') or '').strip()[:80] or 'Workout'
+    exercises = payload.get('exercises') or []
+    owned = _owned_exercises(conn, current_user.id, [e.get('exercise_id') for e in exercises])
+
+    conn.execute("""DELETE FROM workout_sets WHERE session_exercise_id IN
+                    (SELECT id FROM workout_session_exercises WHERE session_id = ?)""", (session_id,))
+    conn.execute("DELETE FROM workout_session_exercises WHERE session_id = ?", (session_id,))
+    for pos, ex in enumerate(exercises):
+        meta = owned.get(ex.get('exercise_id'))
+        if meta is None:
+            continue
+        equipment = ex.get('equipment') if ex.get('equipment') in EQUIPMENT_OPTIONS else meta['default_equipment']
+        wse_id = conn.execute("""INSERT INTO workout_session_exercises
+                                 (session_id, exercise_id, position, equipment, notes) VALUES (?, ?, ?, ?, ?)""",
+                              (session_id, meta['id'], pos, equipment,
+                               (ex.get('notes') or '').strip()[:500] or None)).lastrowid
+        rows = []
+        for n, s in enumerate((ex.get('sets') or [])[:50]):
+            rows.append((wse_id, n + 1, _num(s.get('weight')), _num(s.get('reps'), int),
+                         _num(s.get('duration_min')), _num(s.get('distance_mi')), _num(s.get('intensity')),
+                         1 if s.get('done') else 0))
+        conn.executemany("""INSERT INTO workout_sets
+                            (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity, done)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", rows)
+
+    completed = 1 if payload.get('completed') else 0
+    conn.execute("""UPDATE workout_sessions SET name = ?, date = ?, notes = ?, completed = ?,
+                    bodyweight_lbs = ?, updated_at = ? WHERE id = ?""",
+                 (name, day.isoformat(), (payload.get('notes') or '').strip()[:1000] or None, completed,
+                  bodyweight_lbs_on(conn, current_user.id, day.isoformat()), _now_iso(), session_id))
+    conn.commit()
+    if payload.get('finish'):
+        flash(f'{name} finished. Nice work!', 'success')
+    totals = session_totals(conn, current_user.id, [session_id])[session_id]
+    conn.close()
+    return jsonify({'success': True, 'totals': totals, 'completed': bool(completed)})
+
+
+@app.route('/workouts/session/<int:session_id>/delete', methods=['POST'])
+@login_required
+def workout_session_delete(session_id):
+    conn = workout_db()
+    if conn.execute("SELECT 1 FROM workout_sessions WHERE id = ? AND user_id = ?",
+                    (session_id, current_user.id)).fetchone():
+        conn.execute("""DELETE FROM workout_sets WHERE session_exercise_id IN
+                        (SELECT id FROM workout_session_exercises WHERE session_id = ?)""", (session_id,))
+        conn.execute("DELETE FROM workout_session_exercises WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM workout_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        flash('Workout deleted', 'success')
+    conn.close()
+    return redirect(url_for('workouts'))
+
+
+@app.route('/workouts/history')
+@login_required
+def workout_history():
+    conn = workout_db()
+    sessions = conn.execute("""SELECT id, name, date, completed FROM workout_sessions
+                               WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 200""",
+                            (current_user.id,)).fetchall()
+    totals = session_totals(conn, current_user.id, [s['id'] for s in sessions])
+    conn.close()
+    months = []
+    for s in sessions:
+        label = _parse_iso_date(s['date']).strftime('%B %Y')
+        if not months or months[-1]['label'] != label:
+            months.append({'label': label, 'sessions': []})
+        months[-1]['sessions'].append(s)
+    return render_template('workouts/history.html', months=months, totals=totals)
+
+
+# ---------------------------------------------------------------- plans
+
+@app.route('/workouts/plans')
+@login_required
+def workout_plans():
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    today = get_local_date()
+    plans = []
+    for t in conn.execute("""SELECT * FROM workout_templates WHERE user_id = ? AND archived = 0
+                             ORDER BY name""", (current_user.id,)).fetchall():
+        exercises = conn.execute("""SELECT e.name FROM workout_template_exercises te
+                                    JOIN exercises e ON te.exercise_id = e.id
+                                    WHERE te.template_id = ? ORDER BY te.position""", (t['id'],)).fetchall()
+        next_dates = [today + timedelta(days=o) for o in range(0, 60)
+                      if is_scheduled_on(t['schedule_type'], t['schedule_weekdays'], t['schedule_interval'],
+                                         t['schedule_start'], today + timedelta(days=o))][:3]
+        plans.append({'id': t['id'], 'name': t['name'],
+                      'schedule': describe_schedule(t['schedule_type'], t['schedule_weekdays'],
+                                                    t['schedule_interval'], t['schedule_start']),
+                      'exercises': [e['name'] for e in exercises], 'next_dates': next_dates})
+    conn.close()
+    return render_template('workouts/plans.html', plans=plans, today=today)
+
+
+@app.route('/workouts/plans/new')
+@app.route('/workouts/plans/<int:template_id>')
+@login_required
+def workout_plan_edit(template_id=None):
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    plan = {'id': None, 'name': '', 'notes': '', 'schedule_type': 'none', 'weekdays': [],
+            'interval': 3, 'start': get_local_date().isoformat(), 'exercises': []}
+    if template_id is not None:
+        t = conn.execute("SELECT * FROM workout_templates WHERE id = ? AND user_id = ? AND archived = 0",
+                         (template_id, current_user.id)).fetchone()
+        if t is None:
+            conn.close()
+            flash('Plan not found', 'error')
+            return redirect(url_for('workout_plans'))
+        plan.update({'id': t['id'], 'name': t['name'], 'notes': t['notes'] or '',
+                     'schedule_type': t['schedule_type'] or 'none',
+                     'weekdays': sorted(parse_weekdays(t['schedule_weekdays'])),
+                     'interval': t['schedule_interval'] or 3,
+                     'start': t['schedule_start'] or plan['start']})
+        plan['exercises'] = [dict(r) for r in conn.execute(
+            """SELECT exercise_id, equipment, target_sets, target_reps, target_weight,
+                      target_duration, target_distance, target_intensity
+               FROM workout_template_exercises WHERE template_id = ? ORDER BY position, id""", (t['id'],))]
+    library = exercise_library(conn, current_user.id)
+    conn.close()
+    return render_template('workouts/plan_edit.html', plan=plan, library=library,
+                           equipment_options=EQUIPMENT_OPTIONS)
+
+
+@app.route('/workouts/plans/save', methods=['POST'])
+@login_required
+def workout_plan_save():
+    p = request.get_json(silent=True) or {}
+    name = (p.get('name') or '').strip()[:80]
+    if not name:
+        return _json_error('Give the plan a name')
+    schedule_type = p.get('schedule_type') if p.get('schedule_type') in ('none', 'weekly', 'interval') else 'none'
+    weekdays = sorted({int(d) for d in (p.get('weekdays') or []) if str(d).isdigit() and 0 <= int(d) <= 6})
+    interval = _num(p.get('interval'), int)
+    start = _parse_iso_date(p.get('start'))
+    if schedule_type == 'weekly' and not weekdays:
+        return _json_error('Pick at least one day of the week')
+    if schedule_type == 'interval':
+        if not interval or interval < 1 or interval > 60:
+            return _json_error('Repeat interval must be between 1 and 60 days')
+        if start is None:
+            return _json_error('Pick a start date for the schedule')
+
+    conn = workout_db()
+    owned = _owned_exercises(conn, current_user.id, [e.get('exercise_id') for e in p.get('exercises') or []])
+    template_id = p.get('id')
+    values = (name, (p.get('notes') or '').strip()[:1000] or None, schedule_type,
+              ','.join(map(str, weekdays)) if schedule_type == 'weekly' else None,
+              interval if schedule_type == 'interval' else None,
+              start.isoformat() if start and schedule_type != 'none' else None)
+    if template_id:
+        if conn.execute("SELECT 1 FROM workout_templates WHERE id = ? AND user_id = ?",
+                        (template_id, current_user.id)).fetchone() is None:
+            conn.close()
+            return _json_error('Plan not found', 404)
+        conn.execute("""UPDATE workout_templates SET name = ?, notes = ?, schedule_type = ?,
+                        schedule_weekdays = ?, schedule_interval = ?, schedule_start = ? WHERE id = ?""",
+                     (*values, template_id))
+        conn.execute("DELETE FROM workout_template_exercises WHERE template_id = ?", (template_id,))
+    else:
+        template_id = conn.execute("""INSERT INTO workout_templates
+                                      (name, notes, schedule_type, schedule_weekdays, schedule_interval,
+                                       schedule_start, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                   (*values, current_user.id, _now_iso())).lastrowid
+    pos = 0
+    for ex in p.get('exercises') or []:
+        meta = owned.get(ex.get('exercise_id'))
+        if meta is None:
+            continue
+        equipment = ex.get('equipment') if ex.get('equipment') in EQUIPMENT_OPTIONS else meta['default_equipment']
+        conn.execute("""INSERT INTO workout_template_exercises
+                        (template_id, exercise_id, position, equipment, target_sets, target_reps, target_weight,
+                         target_duration, target_distance, target_intensity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     (template_id, meta['id'], pos, equipment, _num(ex.get('target_sets'), int),
+                      _num(ex.get('target_reps'), int), _num(ex.get('target_weight')),
+                      _num(ex.get('target_duration')), _num(ex.get('target_distance')),
+                      _num(ex.get('target_intensity'))))
+        pos += 1
+    conn.commit()
+    conn.close()
+    flash(f'Plan "{name}" saved', 'success')
+    return jsonify({'success': True, 'id': template_id, 'redirect': url_for('workout_plans')})
+
+
+@app.route('/workouts/plans/<int:template_id>/delete', methods=['POST'])
+@login_required
+def workout_plan_delete(template_id):
+    """Archive rather than delete, so logged sessions keep their link."""
+    conn = workout_db()
+    conn.execute("UPDATE workout_templates SET archived = 1 WHERE id = ? AND user_id = ?",
+                 (template_id, current_user.id))
+    conn.commit()
+    conn.close()
+    flash('Plan removed. Workouts you already logged are kept.', 'success')
+    return redirect(url_for('workout_plans'))
+
+
+# ---------------------------------------------------------------- exercise library
+
+@app.route('/workouts/exercises')
+@login_required
+def workout_exercises():
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    library = exercise_library(conn, current_user.id, include_archived=True)
+    conn.close()
+    return render_template('workouts/exercises.html', library=library, muscle_groups=MUSCLE_GROUPS,
+                           equipment_options=EQUIPMENT_OPTIONS)
+
+
+def _exercise_fields(p):
+    name = (p.get('name') or '').strip()[:60]
+    kind = 'cardio' if p.get('kind') == 'cardio' else 'strength'
+    muscle = p.get('muscle_group') if p.get('muscle_group') in MUSCLE_GROUPS else None
+    if kind == 'cardio':
+        return name, kind, 'Cardio', CARDIO_EQUIPMENT, 0, 100
+    equipment = p.get('default_equipment') if p.get('default_equipment') in EQUIPMENT_OPTIONS else 'Dumbbell'
+    is_bw = 1 if p.get('is_bodyweight') in (True, 1, '1', 'on', 'true') else 0
+    pct = _num(p.get('bodyweight_pct')) or 100
+    return name, kind, muscle, equipment, is_bw, min(pct, 100)
+
+
+@app.route('/workouts/exercises/save', methods=['POST'])
+@login_required
+def workout_exercise_save():
+    p = request.get_json(silent=True) or {}
+    name, kind, muscle, equipment, is_bw, pct = _exercise_fields(p)
+    if not name:
+        return _json_error('Exercise name is required')
+    conn = workout_db()
+    try:
+        if p.get('id'):
+            cur = conn.execute("""UPDATE exercises SET name = ?, kind = ?, muscle_group = ?, default_equipment = ?,
+                                  is_bodyweight = ?, bodyweight_pct = ?, archived = ? WHERE id = ? AND user_id = ?""",
+                               (name, kind, muscle, equipment, is_bw, pct, 1 if p.get('archived') else 0,
+                                p['id'], current_user.id))
+            if cur.rowcount == 0:
+                conn.close()
+                return _json_error('Exercise not found', 404)
+            exercise_id = p['id']
+        else:
+            exercise_id = conn.execute("""INSERT INTO exercises (user_id, name, kind, muscle_group, default_equipment,
+                                          is_bodyweight, bodyweight_pct, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                       (current_user.id, name, kind, muscle, equipment, is_bw, pct,
+                                        _now_iso())).lastrowid
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return _json_error(f'You already have an exercise called "{name}"')
+    row = conn.execute("SELECT * FROM exercises WHERE id = ?", (exercise_id,)).fetchone()
+    conn.close()
+    return jsonify({'success': True,
+                    'exercise': dict(row) | {'is_bodyweight': bool(row['is_bodyweight']),
+                                             'archived': bool(row['archived'])},
+                    'toast': {'message': f'Saved {name}', 'category': 'success'}})
+
+
+# ---------------------------------------------------------------- progress
+
+@app.route('/workouts/progress')
+@login_required
+def workout_progress():
+    conn = workout_db()
+    ensure_exercise_library(conn, current_user.id)
+    logged = conn.execute("""SELECT e.id, e.name, e.kind, COUNT(DISTINCT ws.id) AS sessions, MAX(ws.date) AS last_date
+                             FROM exercises e
+                             JOIN workout_session_exercises wse ON wse.exercise_id = e.id
+                             JOIN workout_sessions ws ON wse.session_id = ws.id
+                             JOIN workout_sets s ON s.session_exercise_id = wse.id AND s.done = 1
+                             WHERE e.user_id = ? GROUP BY e.id ORDER BY last_date DESC, e.name""",
+                          (current_user.id,)).fetchall()
+    conn.close()
+    return render_template('workouts/progress.html', logged_exercises=[dict(r) for r in logged])
+
+
+@app.route('/api/workouts/summary')
+@login_required
+def workout_summary_api():
+    """Weekly totals for the last 12 weeks and muscle-group work for the last 28 days."""
+    today = get_local_date()
+    first_week = today - timedelta(days=today.weekday()) - timedelta(weeks=11)
+    conn = workout_db()
+    rows = _session_stat_rows(conn, current_user.id, 'AND ws.date >= ? AND ws.date <= ?',
+                              (first_week.isoformat(), today.isoformat()))
+    conn.close()
+
+    weeks = [{'week_start': (first_week + timedelta(weeks=i)).isoformat(), 'volume': 0, 'workouts': set(),
+              'cardio_min': 0, 'distance': 0} for i in range(12)]
+    muscles = {}
+    cutoff = (today - timedelta(days=27)).isoformat()
+    for r in rows:
+        w = weeks[(_parse_iso_date(r['date']) - first_week).days // 7]
+        w['workouts'].add(r['session_id'])
+        if r['kind'] == 'strength':
+            vol = _set_volume(r)
+            w['volume'] += vol
+            if r['date'] >= cutoff:
+                m = muscles.setdefault(r['muscle_group'] or 'Other', {'sets': 0, 'volume': 0})
+                m['sets'] += 1
+                m['volume'] += vol
+        else:
+            w['cardio_min'] += r['duration_min'] or 0
+            w['distance'] += r['distance_mi'] or 0
+    for w in weeks:
+        w['workouts'] = len(w['workouts'])
+        w['volume'] = round(w['volume'])
+        w['cardio_min'] = round(w['cardio_min'])
+        w['distance'] = round(w['distance'], 1)
+    muscle_list = sorted(({'muscle_group': k, 'sets': v['sets'], 'volume': round(v['volume'])}
+                          for k, v in muscles.items()), key=lambda m: -m['sets'])
+    return jsonify({'weeks': weeks, 'muscle_groups': muscle_list})
+
+
+@app.route('/api/workouts/exercise/<int:exercise_id>')
+@login_required
+def workout_exercise_api(exercise_id):
+    """Per-session history for one exercise, split by equipment."""
+    conn = workout_db()
+    ex = conn.execute("SELECT * FROM exercises WHERE id = ? AND user_id = ?",
+                      (exercise_id, current_user.id)).fetchone()
+    if ex is None:
+        conn.close()
+        return _json_error('Exercise not found', 404)
+    rows = _session_stat_rows(conn, current_user.id, 'AND e.id = ?', (exercise_id,))
+    conn.close()
+
+    by_session = {}
+    for r in rows:
+        key = r['wse_id']
+        s = by_session.setdefault(key, {'session_id': r['session_id'], 'date': r['date'],
+                                        'equipment': r['equipment'], 'volume': 0, 'reps': 0, 'sets': 0,
+                                        'top_load': 0, 'e1rm': None, 'top_set': '',
+                                        'duration_min': 0, 'distance_mi': 0, 'intensity': None})
+        s['sets'] += 1
+        if ex['kind'] == 'strength':
+            load = effective_load(r['weight'], r['is_bodyweight'], r['bodyweight_pct'], r['bodyweight_lbs'])
+            s['volume'] += load * (r['reps'] or 0)
+            s['reps'] += r['reps'] or 0
+            if load >= s['top_load']:
+                s['top_load'] = load
+                s['top_set'] = f"{_fmt_num(r['weight'] or 0)} × {r['reps'] or 0}"
+            est = estimated_1rm(load, r['reps'])
+            if est and (s['e1rm'] is None or est > s['e1rm']):
+                s['e1rm'] = est
+        else:
+            s['duration_min'] += r['duration_min'] or 0
+            s['distance_mi'] += r['distance_mi'] or 0
+            if r['intensity'] is not None:
+                s['intensity'] = max(s['intensity'] or 0, r['intensity'])
+    points = []
+    for s in by_session.values():
+        s['volume'] = round(s['volume'])
+        s['top_load'] = round(s['top_load'], 1)
+        s['e1rm'] = round(s['e1rm'], 1) if s['e1rm'] else None
+        s['pace'] = (round(s['duration_min'] / s['distance_mi'], 2)
+                     if s['duration_min'] and s['distance_mi'] else None)
+        points.append(s)
+    return jsonify({'exercise': {'id': ex['id'], 'name': ex['name'], 'kind': ex['kind'],
+                                 'is_bodyweight': bool(ex['is_bodyweight'])},
+                    'points': points})
 
 
 from deploy_hook import deploy_bp

@@ -7,6 +7,7 @@ import logging
 from werkzeug.security import generate_password_hash
 from flask import session
 from app import app as flask_app
+from workout_schema import create_workout_tables
 
 # Set up logging
 logging.basicConfig(level=logging.DEBUG)
@@ -151,6 +152,8 @@ def init_db(db_path):
     )
     ''')
     
+    create_workout_tables(conn)
+
     # Insert test user
     test_password = generate_password_hash('password')
     c.execute("INSERT INTO users (username, password, calorie_goal, protein_goal) VALUES (?, ?, ?, ?)",
