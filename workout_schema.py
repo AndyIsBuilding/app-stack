@@ -5,7 +5,9 @@ migration) and the test fixtures all create exactly the same tables.
 
 Conventions:
 - Lifting weights are stored in pounds (the app's bodyweight log stays in kg).
-- Dumbbell weights are entered per dumbbell and are not doubled for volume.
+- Dumbbell and cable weights are entered per dumbbell / per cable (per arm),
+  and count twice toward volume. Barbell, machine, kettlebell and other
+  weights are a single total and count once.
 - For bodyweight exercises, a set's `weight` is *added* weight (e.g. a belt
   for dips); the effective load adds bodyweight * bodyweight_pct / 100.
 - Only sets marked done count toward stats.
@@ -16,6 +18,8 @@ KG_TO_LBS = 2.20462
 
 EQUIPMENT_OPTIONS = ['Dumbbell', 'Barbell', 'Machine', 'Cable', 'Bodyweight', 'Kettlebell', 'Other']
 CARDIO_EQUIPMENT = 'Cardio'
+# Equipment where the entered weight is per arm, so volume counts it twice.
+PER_ARM_EQUIPMENT = {'Dumbbell', 'Cable'}
 
 MUSCLE_GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Traps',
                  'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Full Body', 'Cardio']
@@ -211,6 +215,24 @@ def effective_load(weight, is_bodyweight, bodyweight_pct, bodyweight_lbs):
     if is_bodyweight and bodyweight_lbs:
         load += bodyweight_lbs * (bodyweight_pct if bodyweight_pct is not None else 100) / 100
     return load
+
+
+def weight_multiplier(equipment):
+    """2 for per-arm equipment (dumbbells, cables), otherwise 1."""
+    return 2 if equipment in PER_ARM_EQUIPMENT else 1
+
+
+def set_volume(weight, reps, equipment, is_bodyweight, bodyweight_pct, bodyweight_lbs):
+    """Pounds moved in one set: (weight x arms + bodyweight share) x reps.
+
+    e.g. 30 lb dumbbell curls x 10 reps = 30 x 2 x 10 = 600 lb.
+    Bodyweight is counted once, whatever the equipment.
+    """
+    if not reps:
+        return 0
+    load = (weight or 0) * weight_multiplier(equipment)
+    load = effective_load(load, is_bodyweight, bodyweight_pct, bodyweight_lbs)
+    return load * reps
 
 
 def estimated_1rm(load, reps):

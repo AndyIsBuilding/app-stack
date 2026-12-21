@@ -238,7 +238,7 @@
         const key = metric === 'e1rm' && points.some(p => p.e1rm) ? 'e1rm' : 'top_load';
         document.getElementById('ex-caption').textContent = key === 'e1rm'
             ? 'Estimated 1-rep max per workout (Epley formula, best set of 12 reps or fewer). It lets you compare a heavy set of 5 with a lighter set of 10.'
-            : 'Heaviest set per workout' + (exercise.is_bodyweight ? ', including bodyweight.' : '.');
+            : 'Heaviest set per workout' + (exercise.is_bodyweight ? ', including bodyweight.' : '. Dumbbell and cable weights are per arm.');
         const datasets = equipment.map((eq, i) => lineDataset(eq,
             points.map(p => ((p.equipment || 'Other') === eq ? p[key] : null)), SERIES[i]));
         draw('ex-trend', {

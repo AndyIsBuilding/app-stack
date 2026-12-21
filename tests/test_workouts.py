@@ -6,7 +6,8 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 import app as app_module
-from workout_schema import is_scheduled_on, describe_schedule, effective_load, estimated_1rm, SEED_EXERCISES
+from workout_schema import (is_scheduled_on, describe_schedule, effective_load, estimated_1rm, set_volume,
+                            SEED_EXERCISES)
 
 AJAX = {'X-Requested-With': 'XMLHttpRequest'}
 
@@ -76,6 +77,15 @@ def test_describe_schedule():
     assert describe_schedule('none', None, None, None) == 'Not scheduled'
 
 
+def test_set_volume_counts_both_arms_for_dumbbells_and_cables():
+    assert set_volume(30, 10, 'Dumbbell', 0, 100, None) == 600    # 30 x 2 x 10
+    assert set_volume(20, 12, 'Cable', 0, 100, None) == 480       # two-cable chest fly
+    assert set_volume(135, 5, 'Barbell', 0, 100, None) == 675
+    assert set_volume(100, 10, 'Machine', 0, 100, None) == 1000
+    assert set_volume(0, 5, 'Bodyweight', 1, 100, 180) == 900     # bodyweight counted once
+    assert set_volume(30, 0, 'Dumbbell', 0, 100, None) == 0
+
+
 def test_load_and_1rm():
     assert effective_load(25, 0, 100, 180) == 25
     assert effective_load(0, 1, 100, 180) == 180          # pull-up
@@ -115,6 +125,13 @@ def test_add_exercise_and_reject_duplicate(logged_in):
 
 # ------------------------------------------------------------ plans
 
+def test_plans_do_not_store_reps(logged_in, app):
+    make_plan(logged_in, app)
+    with db(app) as conn:
+        row = conn.execute("SELECT target_sets, target_reps, target_weight FROM workout_template_exercises").fetchone()
+    assert (row['target_sets'], row['target_reps'], row['target_weight']) == (3, None, 25)
+
+
 def test_plan_validation(logged_in, app):
     assert make_plan(logged_in, app, name='').status_code == 400
     assert make_plan(logged_in, app, schedule_type='weekly', weekdays=[]).status_code == 400
@@ -151,7 +168,8 @@ def test_start_from_plan_prefills_targets_then_last_time(logged_in, app):
         sets = conn.execute("""SELECT weight, reps, done FROM workout_sets s
                                JOIN workout_session_exercises wse ON s.session_exercise_id = wse.id
                                WHERE wse.session_id = ?""", (first,)).fetchall()
-    assert [(s['weight'], s['reps'], s['done']) for s in sets] == [(25, 10, 0)] * 3
+    # Starting weight from the plan; reps are left for you to pick on the day
+    assert [(s['weight'], s['reps'], s['done']) for s in sets] == [(25, None, 0)] * 3
 
     curl = exercise_id(app, 'Bicep Curl')
     yesterday = (today() - timedelta(days=1)).isoformat()
@@ -167,9 +185,12 @@ def test_start_from_plan_prefills_targets_then_last_time(logged_in, app):
         sets = conn.execute("""SELECT weight, reps FROM workout_sets s
                                JOIN workout_session_exercises wse ON s.session_exercise_id = wse.id
                                WHERE wse.session_id = ?""", (second,)).fetchall()
-    assert [(s['weight'], s['reps']) for s in sets] == [(30, 8)] * 3
-    # "Last time" hint; tojson writes × as \u00d7 in the embedded JSON
-    assert '2\\u00d78 @ 30 lb' in logged_in.get(f'/workouts/session/{second}').get_data(as_text=True)
+    assert [(s['weight'], s['reps']) for s in sets] == [(30, None)] * 3
+    page = logged_in.get(f'/workouts/session/{second}').get_data(as_text=True)
+    # "Last time" hint (tojson writes × as \u00d7), last time's volume and reps for placeholders
+    assert '2\\u00d78 @ 30 lb each' in page
+    assert '"volume": 960' in page          # 30 x 2 arms x 8 reps x 2 sets
+    assert '"reps": [8, 8]' in page
 
 
 def test_save_session_totals_include_bodyweight(logged_in, app):
@@ -184,12 +205,14 @@ def test_save_session_totals_include_bodyweight(logged_in, app):
              'sets': [{'weight': 0, 'reps': 5, 'done': True}, {'weight': 0, 'reps': 5, 'done': False}]},
             {'exercise_id': exercise_id(app, 'Lat Pulldown'), 'equipment': 'Machine',
              'sets': [{'weight': 100, 'reps': 10, 'done': True}]},
+            {'exercise_id': exercise_id(app, 'Bicep Curl'), 'equipment': 'Dumbbell',
+             'sets': [{'weight': 30, 'reps': 10, 'done': True}]},
             {'exercise_id': exercise_id(app, 'Elliptical'),
              'sets': [{'duration_min': 20, 'distance_mi': 2, 'intensity': 8, 'done': True}]},
         ]})
     totals = res.get_json()['totals']
-    assert totals['sets'] == 2                       # unchecked set not counted
-    assert totals['volume'] == round(176.4 * 5 + 1000)
+    assert totals['sets'] == 3                       # unchecked set not counted
+    assert totals['volume'] == round(176.4 * 5 + 1000 + 30 * 2 * 10)
     assert totals['cardio_min'] == 20
 
 
@@ -238,12 +261,13 @@ def test_progress_apis(logged_in, app):
 
     summary = logged_in.get('/api/workouts/summary').get_json()
     assert len(summary['weeks']) == 12
-    assert summary['weeks'][-1]['volume'] == 1500
-    assert sum(w['volume'] for w in summary['weeks']) == 1200 + 1350 + 1500
-    assert summary['muscle_groups'][0] == {'muscle_group': 'Quads', 'sets': 9, 'volume': 4050}
+    # dumbbell squats: weight x 2 arms x 10 reps x 3 sets
+    assert summary['weeks'][-1]['volume'] == 3000
+    assert sum(w['volume'] for w in summary['weeks']) == 2400 + 2700 + 3000
+    assert summary['muscle_groups'][0] == {'muscle_group': 'Quads', 'sets': 9, 'volume': 8100}
 
     points = logged_in.get(f'/api/workouts/exercise/{squat}').get_json()['points']
-    assert [p['top_load'] for p in points] == [40, 45, 50]
+    assert [p['top_load'] for p in points] == [40, 45, 50]          # per dumbbell
     assert points[-1]['e1rm'] == pytest.approx(66.7, 0.01)
-    assert points[-1]['volume'] == 1500
+    assert points[-1]['volume'] == 3000
     assert b'Squat' in logged_in.get('/workouts/progress').data

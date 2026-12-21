@@ -79,12 +79,18 @@
             <input class="wk-input" data-field="${name}" inputmode="${mode}" value="${value ?? ''}" aria-label="${label}"></div>`;
     }
 
+    // Dumbbells and cables are entered per arm.
+    function weightLabel(ex, equipment) {
+        if (ex.is_bodyweight) return 'Added lb';
+        return WK_PER_ARM.includes(equipment) ? 'Starting lb each' : 'Starting lb';
+    }
+
     function card(item, idx) {
         const ex = byId[item.exercise_id];
         const isCardio = ex.kind === 'cardio';
         const targets = isCardio
             ? field('target_duration', item.target_duration, 'Minutes') + field('target_distance', item.target_distance, 'Miles') + field('target_intensity', item.target_intensity, 'Level')
-            : field('target_sets', item.target_sets, 'Sets', 'numeric') + field('target_reps', item.target_reps, 'Reps', 'numeric') + field('target_weight', item.target_weight, ex.is_bodyweight ? '+lb' : 'lb');
+            : field('target_sets', item.target_sets, 'Sets', 'numeric') + field('target_weight', item.target_weight, weightLabel(ex, item.equipment));
         const equipment = isCardio ? '' : `<select class="wk-chip-select" data-field="equipment" aria-label="Equipment">
             ${WK_EQUIPMENT.map(o => `<option ${o === item.equipment ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
         return `<div class="wk-card wk-exercise" data-ex="${idx}">
@@ -99,21 +105,28 @@
                     <button type="button" class="wk-icon-btn" data-action="remove" aria-label="Remove"><span class="material-symbols-outlined">delete</span></button>
                 </div>
             </div>
-            <div class="wk-target-grid">${targets}</div>
+            <div class="wk-target-grid" style="grid-template-columns:repeat(${isCardio ? 3 : 2}, 1fr)">${targets}</div>
+            ${isCardio ? '' : '<p class="wk-subtle mt-2">Reps are up to you on the day.</p>'}
         </div>`;
     }
 
     function render() {
         $list.innerHTML = plan.exercises.length
             ? plan.exercises.map(card).join('')
-            : '<div class="wk-card wk-empty">No exercises yet. When you start the workout, your numbers from last time are filled in, or these targets if it\'s your first time.</div>';
+            : '<div class="wk-card wk-empty">No exercises yet. When you start the workout, last time\'s weights are filled in (or the starting weight here the first time), and last time\'s reps show as hints.</div>';
     }
 
     $list.addEventListener('input', e => {
         const f = e.target.dataset.field;
         const c = e.target.closest('[data-ex]');
         if (!f || !c) return;
-        plan.exercises[Number(c.dataset.ex)][f] = f === 'equipment' ? e.target.value : WK.numOrNull(e.target.value);
+        const i = Number(c.dataset.ex);
+        if (f === 'equipment') {
+            plan.exercises[i].equipment = e.target.value;
+            render();  // weight label depends on equipment
+        } else {
+            plan.exercises[i][f] = WK.numOrNull(e.target.value);
+        }
     });
 
     $list.addEventListener('click', e => {
@@ -134,7 +147,7 @@
         WK.openPicker(WK_LIBRARY, ex => {
             plan.exercises.push(ex.kind === 'cardio'
                 ? { exercise_id: ex.id, equipment: ex.default_equipment, target_duration: 30 }
-                : { exercise_id: ex.id, equipment: ex.default_equipment, target_sets: 3, target_reps: 10, target_weight: null });
+                : { exercise_id: ex.id, equipment: ex.default_equipment, target_sets: 3, target_weight: null });
             render();
         });
     });

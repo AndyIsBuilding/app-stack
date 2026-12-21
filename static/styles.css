@@ -1549,3 +1549,11 @@ a.wk-row:hover .wk-row-title { color: var(--primary-text); }
 .wk-banner-icon { width: 40px; height: 40px; border-radius: 0.6rem; background: var(--primary); display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0; }
 .wk-banner.is-done { background: var(--surface); border-color: var(--border); }
 .wk-banner.is-done .wk-banner-icon { background: #1f6b46; }
+
+/* Per-exercise "this workout vs last time" volume */
+.wk-vs { margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
+.wk-vs:empty { display: none; }
+.wk-vs-track { height: 6px; border-radius: 999px; background: var(--gray-200); margin-top: 0.4rem; overflow: hidden; }
+.wk-vs-fill { height: 100%; border-radius: 999px; background: #338ced; transition: width 250ms ease; }
+.wk-vs-fill.is-beat { background: #2f9e64; }
+.wk-vs-beat { color: #7fd6a4; font-weight: 700; }

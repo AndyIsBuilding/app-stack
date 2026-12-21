@@ -12,7 +12,7 @@ from typing import NamedTuple
 from workout_schema import (
     KG_TO_LBS, EQUIPMENT_OPTIONS, CARDIO_EQUIPMENT, MUSCLE_GROUPS,
     create_workout_tables, seed_exercises, parse_weekdays, is_scheduled_on,
-    describe_schedule, effective_load, estimated_1rm,
+    describe_schedule, effective_load, estimated_1rm, set_volume, PER_ARM_EQUIPMENT,
 )
 
 # Configure logging
@@ -2877,10 +2877,10 @@ def _session_stat_rows(conn, user_id, where='', params=()):
 
 
 def _set_volume(row):
-    if row['kind'] != 'strength' or not row['reps']:
+    if row['kind'] != 'strength':
         return 0
-    return effective_load(row['weight'], row['is_bodyweight'], row['bodyweight_pct'],
-                          row['bodyweight_lbs']) * row['reps']
+    return set_volume(row['weight'], row['reps'], row['equipment'], row['is_bodyweight'],
+                      row['bodyweight_pct'], row['bodyweight_lbs'])
 
 
 def session_totals(conn, user_id, session_ids):
@@ -2910,8 +2910,11 @@ def _fmt_num(n):
     return str(int(n)) if float(n).is_integer() else f'{n:g}'
 
 
-def summarize_sets(kind, sets):
-    """Short text like '3×10 @ 25 lb' or '2×8 @ 30, 1×6 @ 35' or '30 min · 3 mi'."""
+def summarize_sets(kind, sets, equipment=None):
+    """Short text like '3×10 @ 25 lb each' or '2×8 @ 30, 1×6 @ 35 lb' or '30 min · 3 mi'.
+
+    'each' marks per-arm equipment (dumbbells, cables).
+    """
     if not sets:
         return ''
     if kind == 'cardio':
@@ -2937,7 +2940,10 @@ def summarize_sets(kind, sets):
         if weight:
             text += f" @ {_fmt_num(weight)}"
         out.append(text)
-    return ', '.join(out) + (' lb' if any(s['weight'] for s in sets) else '')
+    unit = ''
+    if any(s['weight'] for s in sets):
+        unit = ' lb each' if equipment in PER_ARM_EQUIPMENT else ' lb'
+    return ', '.join(out) + unit
 
 
 def last_performance(conn, user_id, exercise_id, before_date, exclude_session_id=None, equipment=None):
@@ -2947,8 +2953,10 @@ def last_performance(conn, user_id, exercise_id, before_date, exclude_session_id
     numbers aren't comparable.
     """
     def query(match_equipment):
-        sql = """SELECT wse.id, ws.date, wse.equipment FROM workout_session_exercises wse
+        sql = """SELECT wse.id, ws.date, wse.equipment, ws.bodyweight_lbs, e.kind, e.is_bodyweight, e.bodyweight_pct
+                 FROM workout_session_exercises wse
                  JOIN workout_sessions ws ON wse.session_id = ws.id
+                 JOIN exercises e ON wse.exercise_id = e.id
                  WHERE ws.user_id = ? AND wse.exercise_id = ? AND ws.date <= ? AND ws.id != ?
                    AND EXISTS (SELECT 1 FROM workout_sets s WHERE s.session_exercise_id = wse.id AND s.done = 1)"""
         params = [user_id, exercise_id, before_date, exclude_session_id or -1]
@@ -2964,7 +2972,12 @@ def last_performance(conn, user_id, exercise_id, before_date, exclude_session_id
     sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity FROM workout_sets
                            WHERE session_exercise_id = ? AND done = 1 ORDER BY set_number""",
                         (row['id'],)).fetchall()
-    return {'date': row['date'], 'equipment': row['equipment'], 'sets': [dict(s) for s in sets]}
+    volume = 0
+    if row['kind'] == 'strength':
+        volume = sum(set_volume(s['weight'], s['reps'], row['equipment'], row['is_bodyweight'],
+                                row['bodyweight_pct'], row['bodyweight_lbs']) for s in sets)
+    return {'date': row['date'], 'equipment': row['equipment'], 'sets': [dict(s) for s in sets],
+            'volume': round(volume)}
 
 
 def load_session(conn, session_id, user_id):
@@ -2991,8 +3004,9 @@ def load_session(conn, session_id, user_id):
             'equipment': wse['equipment'],
             'notes': wse['notes'] or '',
             'sets': [dict(s) | {'done': bool(s['done'])} for s in sets],
-            'last': ({'date': last['date'], 'equipment': last['equipment'],
-                      'summary': summarize_sets(wse['kind'], last['sets'])} if last else None),
+            'last': ({'date': last['date'], 'equipment': last['equipment'], 'volume': last['volume'],
+                      'reps': [s['reps'] for s in last['sets']],
+                      'summary': summarize_sets(wse['kind'], last['sets'], last['equipment'])} if last else None),
         })
     return data
 
@@ -3107,8 +3121,10 @@ def workout_start():
             last = last_performance(conn, current_user.id, te['exercise_id'], day.isoformat(),
                                     session_id, te['equipment'])
             prev = last['sets'] if last else []
-            # Pre-fill with what you did last time (so progress carries forward),
-            # falling back to the plan's targets. Pre-filled sets start not-done.
+            # Pre-fill weights with what you did last time (so progress carries
+            # forward), falling back to the plan's starting weight. Reps are left
+            # blank: you choose them on the day (last time's reps show as hints).
+            # Pre-filled sets start not-done.
             if te['kind'] == 'cardio':
                 src = prev[0] if prev else {}
                 rows = [(None, None, src.get('duration_min') or te['target_duration'],
@@ -3119,8 +3135,7 @@ def workout_start():
                 rows = []
                 for i in range(count):
                     p = prev[min(i, len(prev) - 1)] if prev else None
-                    rows.append((p['weight'] if p else te['target_weight'],
-                                 p['reps'] if p else te['target_reps'], None, None, None))
+                    rows.append((p['weight'] if p else te['target_weight'], None, None, None, None))
             conn.executemany("""INSERT INTO workout_sets
                                 (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity, done)
                                 VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
@@ -3142,7 +3157,8 @@ def workout_session(session_id):
     library = exercise_library(conn, current_user.id)
     conn.close()
     return render_template('workouts/session.html', session_data=data, library=library,
-                           equipment_options=EQUIPMENT_OPTIONS, today=get_local_date().isoformat())
+                           equipment_options=EQUIPMENT_OPTIONS,
+                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT), today=get_local_date().isoformat())
 
 
 @app.route('/workouts/session/<int:session_id>/save', methods=['POST'])
@@ -3278,13 +3294,14 @@ def workout_plan_edit(template_id=None):
                      'interval': t['schedule_interval'] or 3,
                      'start': t['schedule_start'] or plan['start']})
         plan['exercises'] = [dict(r) for r in conn.execute(
-            """SELECT exercise_id, equipment, target_sets, target_reps, target_weight,
+            """SELECT exercise_id, equipment, target_sets, target_weight,
                       target_duration, target_distance, target_intensity
                FROM workout_template_exercises WHERE template_id = ? ORDER BY position, id""", (t['id'],))]
     library = exercise_library(conn, current_user.id)
     conn.close()
     return render_template('workouts/plan_edit.html', plan=plan, library=library,
-                           equipment_options=EQUIPMENT_OPTIONS)
+                           equipment_options=EQUIPMENT_OPTIONS,
+                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT))
 
 
 @app.route('/workouts/plans/save', methods=['POST'])
@@ -3337,7 +3354,7 @@ def workout_plan_save():
                         (template_id, exercise_id, position, equipment, target_sets, target_reps, target_weight,
                          target_duration, target_distance, target_intensity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                      (template_id, meta['id'], pos, equipment, _num(ex.get('target_sets'), int),
-                      _num(ex.get('target_reps'), int), _num(ex.get('target_weight')),
+                      None, _num(ex.get('target_weight')),  # reps are chosen on the day
                       _num(ex.get('target_duration')), _num(ex.get('target_distance')),
                       _num(ex.get('target_intensity'))))
         pos += 1
@@ -3498,8 +3515,10 @@ def workout_exercise_api(exercise_id):
                                         'duration_min': 0, 'distance_mi': 0, 'intensity': None})
         s['sets'] += 1
         if ex['kind'] == 'strength':
+            # Top set and 1RM use the weight as entered (per dumbbell / per cable);
+            # volume counts both arms.
             load = effective_load(r['weight'], r['is_bodyweight'], r['bodyweight_pct'], r['bodyweight_lbs'])
-            s['volume'] += load * (r['reps'] or 0)
+            s['volume'] += _set_volume(r)
             s['reps'] += r['reps'] or 0
             if load >= s['top_load']:
                 s['top_load'] = load

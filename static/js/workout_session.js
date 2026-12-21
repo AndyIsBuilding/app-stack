@@ -17,19 +17,53 @@
 
     // ------------------------------------------------------------ totals
 
-    function setLoad(ex, s) {
-        let load = Number(s.weight) || 0;
+    const perArm = ex => WK_PER_ARM.includes(ex.equipment);
+
+    // Mirrors workout_schema.set_volume: dumbbell/cable weight is per arm and
+    // counts twice; bodyweight counts once.
+    function setVolume(ex, s) {
+        let load = (Number(s.weight) || 0) * (perArm(ex) ? 2 : 1);
         if (ex.is_bodyweight && state.bodyweight) load += state.bodyweight * (ex.bodyweight_pct ?? 100) / 100;
-        return load;
+        return load * (Number(s.reps) || 0);
+    }
+
+    function exerciseVolume(ex) {
+        return ex.sets.reduce((sum, s) => sum + (s.done ? setVolume(ex, s) : 0), 0);
+    }
+
+    // "This workout vs last time" line for one exercise, updated in place.
+    function updateVersus(ex, idx) {
+        const el = $list.querySelector(`[data-ex="${idx}"] .wk-vs`);
+        if (!el) return;
+        const now = Math.round(exerciseVolume(ex));
+        const last = ex.last && ex.last.volume ? ex.last.volume : 0;
+        const pct = last ? Math.min(100, (now / last) * 100) : 0;
+        let note = '';
+        if (last) {
+            const diff = now - last;
+            note = diff >= 0 ? `<span class="wk-vs-beat">${diff ? '+' + diff.toLocaleString() + ' lb' : 'Matched'} vs last time</span>`
+                             : `${(-diff).toLocaleString()} lb to beat last time`;
+        }
+        el.innerHTML = `
+            <div class="flex justify-between gap-2 text-sm wk-num">
+                <span><span class="wk-subtle">This workout</span> <b>${now.toLocaleString()} lb</b></span>
+                ${last ? `<span><span class="wk-subtle">Last time</span> <b>${last.toLocaleString()} lb</b></span>` : ''}
+            </div>
+            ${last ? `<div class="wk-vs-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"
+                         aria-label="This workout as a share of last time"><div class="wk-vs-fill ${now >= last ? 'is-beat' : ''}" style="width:${pct}%"></div></div>
+                      <div class="wk-subtle text-xs mt-1">${note}</div>` : ''}`;
     }
 
     function updateTotals() {
         let volume = 0, sets = 0, cardio = 0;
-        state.exercises.forEach(ex => ex.sets.forEach(s => {
-            if (!s.done) return;
-            if (ex.kind === 'cardio') cardio += Number(s.duration_min) || 0;
-            else { sets += 1; volume += setLoad(ex, s) * (Number(s.reps) || 0); }
-        }));
+        state.exercises.forEach((ex, idx) => {
+            ex.sets.forEach(s => {
+                if (!s.done) return;
+                if (ex.kind === 'cardio') cardio += Number(s.duration_min) || 0;
+                else { sets += 1; volume += setVolume(ex, s); }
+            });
+            if (ex.kind !== 'cardio') updateVersus(ex, idx);
+        });
         document.getElementById('wk-total-volume').textContent = Math.round(volume).toLocaleString();
         document.getElementById('wk-total-sets').textContent = sets;
         document.getElementById('wk-total-cardio').textContent = Math.round(cardio);
@@ -43,6 +77,13 @@
 
     function numInput(field, value, attrs) {
         return `<input data-field="${field}" value="${value ?? ''}" ${attrs}>`;
+    }
+
+    // Last time's reps for this set number, shown as a placeholder hint.
+    function lastReps(ex, i) {
+        const reps = ex.last && ex.last.reps;
+        if (!reps || !reps.length) return null;
+        return reps[Math.min(i, reps.length - 1)];
     }
 
     function setRow(ex, s, i) {
@@ -62,7 +103,7 @@
         return `<tr class="${cls}" data-set="${i}">
             <td class="wk-set-num">${i + 1}</td>
             <td>${numInput('weight', s.weight, `inputmode="decimal" aria-label="Set ${i + 1} weight" placeholder="${ex.is_bodyweight ? '0' : 'lb'}"`)}</td>
-            <td>${numInput('reps', s.reps, `inputmode="numeric" pattern="[0-9]*" aria-label="Set ${i + 1} reps" placeholder="reps"`)}</td>
+            <td>${numInput('reps', s.reps, `inputmode="numeric" pattern="[0-9]*" aria-label="Set ${i + 1} reps" placeholder="${lastReps(ex, i) ?? 'reps'}"`)}</td>
             <td style="width:48px">${doneBtn}</td><td class="wk-set-remove">${remove}</td></tr>`;
     }
 
@@ -77,6 +118,10 @@
             const eq = ex.last.equipment && ex.last.equipment !== ex.equipment && !isCardio ? ` (${esc(ex.last.equipment)})` : '';
             hint = `<div class="wk-last">Last time ${esc(ex.last.date)}: <b>${esc(ex.last.summary)}</b>${eq}</div>`;
         }
+        if (!isCardio && perArm(ex)) {
+            const what = ex.equipment === 'Cable' ? 'cable' : 'dumbbell';
+            hint += `<div class="wk-last">Weight is per ${what}; both arms count toward volume (×2).</div>`;
+        }
         if (ex.is_bodyweight) {
             hint += `<div class="wk-last">Weight column = added weight. ${state.bodyweight
                 ? `Includes bodyweight ${WK.fmt(state.bodyweight)} lb${(ex.bodyweight_pct ?? 100) < 100 ? ` × ${WK.fmt(ex.bodyweight_pct)}%` : ''}.`
@@ -84,7 +129,7 @@
         }
         const head = isCardio
             ? '<tr><th>Min</th><th>Miles</th><th>Level</th><th>Done</th><th></th></tr>'
-            : `<tr><th>Set</th><th>${ex.is_bodyweight ? '+lb' : 'lb'}</th><th>Reps</th><th>Done</th><th></th></tr>`;
+            : `<tr><th>Set</th><th>${ex.is_bodyweight ? '+lb' : perArm(ex) ? 'lb each' : 'lb'}</th><th>Reps</th><th>Done</th><th></th></tr>`;
         return `<section class="wk-card wk-exercise" data-ex="${idx}">
             <div class="wk-exercise-head">
                 <div class="min-w-0">
@@ -103,6 +148,7 @@
             <table class="wk-sets"><thead>${head}</thead>
                 <tbody>${ex.sets.map((s, i) => setRow(ex, s, i)).join('')}</tbody></table>
             ${ex.sets.length ? '' : '<div class="wk-subtle text-center py-2">No sets yet</div>'}
+            ${isCardio ? '' : '<div class="wk-vs"></div>'}
             <div class="wk-exercise-actions">
                 ${isCardio
                     ? `<button type="button" class="wk-btn wk-btn-ghost wk-btn-sm" data-action="add-set"><span class="material-symbols-outlined">add</span>Add interval</button>`
@@ -197,6 +243,7 @@
             ex.sets[Number(row.dataset.set)][field] = WK.numOrNull(e.target.value);
         } else if (field === 'equipment') {
             ex.equipment = e.target.value;
+            rerenderCard(Number(card.dataset.ex));
         }
         updateTotals();
         scheduleSave();
@@ -212,10 +259,17 @@
         const setIdx = row ? Number(row.dataset.set) : null;
 
         switch (btn.dataset.action) {
-            case 'toggle-done':
-                ex.sets[setIdx].done = !ex.sets[setIdx].done;
+            case 'toggle-done': {
+                const set = ex.sets[setIdx];
+                if (!set.done && ex.kind !== 'cardio' && !set.reps) {
+                    showToast('Enter your reps for this set first', 'info', 2000);
+                    row.querySelector('[data-field="reps"]').focus();
+                    return;
+                }
+                set.done = !set.done;
                 rerenderCard(idx);
                 break;
+            }
             case 'add-set': {
                 // Copy the previous set: most sets repeat the same weight and reps.
                 const last = ex.sets[ex.sets.length - 1];
@@ -298,7 +352,13 @@
         const choice = e.target.closest('[data-finish]')?.dataset.finish;
         if (e.target !== $finishSheet && !choice) return;
         $finishSheet.classList.add('hidden');
-        if (choice === 'mark') state.exercises.forEach(ex => ex.sets.forEach(s => { s.done = true; }));
+        if (choice === 'mark') {
+            // Count unchecked sets that have reps (or cardio entries); drop empty ones.
+            state.exercises.forEach(ex => {
+                ex.sets = ex.sets.filter(s => s.done || ex.kind === 'cardio' || s.reps);
+                ex.sets.forEach(s => { s.done = true; });
+            });
+        }
         else if (choice === 'drop') state.exercises.forEach(ex => { ex.sets = ex.sets.filter(s => s.done); });
         else return;
         render();
