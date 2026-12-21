@@ -2,6 +2,7 @@ import pytest
 from flask import session, url_for
 import logging
 import sqlite3
+from app import get_local_date  # the app's "today" (uses TIMEZONE), not the machine clock
 
 # Set up logging
 logging.basicConfig(level=logging.DEBUG)
@@ -348,7 +349,7 @@ def test_history_route_weight_unit_conversion(client, auth, app):
 
         # Create test weight logs
         from datetime import datetime, timedelta
-        today = datetime.now().date()
+        today = get_local_date()
         yesterday = (today - timedelta(days=1))
 
         # Insert test weight logs (in kg)
@@ -507,7 +508,7 @@ def test_edit_history_route(client, auth, app):
         
         # Test with a specific date parameter
         import datetime
-        today = datetime.date.today().isoformat()
+        today = get_local_date().isoformat()
         response = client.get(f'/edit_history?date={today}')
         assert response.status_code == 200
         assert b'Edit History' in response.data
@@ -542,7 +543,7 @@ def test_update_history(client, auth, app):
         
         # Now test updating the history
         import datetime
-        today = datetime.date.today().isoformat()
+        today = get_local_date().isoformat()
         
         response = client.post('/update_history', data={
             'edit_date': today,

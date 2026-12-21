@@ -3,6 +3,7 @@ import sqlite3
 import logging
 import json
 from datetime import datetime, timedelta
+from app import get_local_date  # the app's "today" (uses TIMEZONE), not the machine clock
 
 # Set up logging
 logging.basicConfig(level=logging.DEBUG)
@@ -22,7 +23,7 @@ def test_weight_logs_unit_conversion(app):
         user_id = c.fetchone()[0]
         
         # Create dates for testing
-        today = datetime.now().date()
+        today = get_local_date()
         yesterday = (today - timedelta(days=1)).isoformat()
         two_days_ago = (today - timedelta(days=2)).isoformat()
         
@@ -93,7 +94,7 @@ def test_weight_logs_in_settings_page(client, auth, app):
         user_id = c.fetchone()[0]
         
         # Create dates for testing
-        today = datetime.now().date()
+        today = get_local_date()
         yesterday = (today - timedelta(days=1)).isoformat()
         
         # Insert test weight logs
@@ -163,7 +164,7 @@ def test_historical_goals_for_past_date_summary(client, auth, app):
         user_id = c.fetchone()[0]
         
         # Create dates for testing
-        today = datetime.now().date()
+        today = get_local_date()
         date1 = (today - timedelta(days=30)).isoformat()  # 30 days ago
         date2 = (today - timedelta(days=20)).isoformat()  # 20 days ago
         date3 = (today - timedelta(days=10)).isoformat()  # 10 days ago
@@ -310,7 +311,7 @@ def test_log_quick_food(client, auth, app):
         assert data['totals']['protein'] == 50    # 30 + 20
         
         # Check that the food was actually logged in the database
-        today = datetime.now().date().isoformat()
+        today = get_local_date().isoformat()
         c.execute("""SELECT food_name, calories, protein FROM daily_log 
                      WHERE date = ? AND user_id = ? AND food_name = ?""", 
                   (today, user_id, "Test Quick Food"))
@@ -376,7 +377,7 @@ def test_update_existing_daily_summary(client, auth, app):
         calorie_goal, protein_goal = user_goals
         
         # Create a date for testing - use today's date since that's what the save_summary route uses
-        today = datetime.now().date().isoformat()
+        today = get_local_date().isoformat()
         
         # First, create an initial daily summary
         initial_calories = 500
@@ -471,7 +472,7 @@ def test_weight_unit_conversion_in_history(app):
         user_id = c.lastrowid
         
         # Insert test weight logs (in kg, as the app stores all weights in kg)
-        today = datetime.now().date()
+        today = get_local_date()
         yesterday = (today - timedelta(days=1))
         
         c.execute("INSERT INTO weight_logs (date, weight, user_id) VALUES (?, ?, ?)",

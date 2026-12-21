@@ -6,6 +6,7 @@ from flask import session
 from flask_login import current_user
 from app import User
 import unittest.mock as mock
+from app import get_local_date  # the app's "today" (uses TIMEZONE), not the machine clock
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -30,7 +31,7 @@ def test_history_route_weight_conversion(client, auth, app):
         assert response.get_json()['success'] is True
         
         # Create test weight logs
-        today = datetime.now().date()
+        today = get_local_date()
         yesterday = (today - timedelta(days=1))
         
         # Insert test weight logs (in kg)

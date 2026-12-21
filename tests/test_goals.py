@@ -1,6 +1,7 @@
 import pytest #noqa 
 import sqlite3
 from datetime import datetime, timedelta
+from app import get_local_date  # the app's "today" (uses TIMEZONE), not the machine clock
 
 def test_historical_goals(app):
     """Test that historical goals are correctly maintained when updating past summaries."""
@@ -18,7 +19,7 @@ def test_historical_goals(app):
         current_goals = c.fetchone()
         
         # Create dates for testing
-        today = datetime.now().date()
+        today = get_local_date()
         date1 = (today - timedelta(days=10)).isoformat()
         date2 = (today - timedelta(days=5)).isoformat()
         date3 = (today - timedelta(days=3)).isoformat()

@@ -17,6 +17,18 @@ logger = logging.getLogger(__name__)
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 
+# Pin the app's timezone for every test. UTC+14 is ahead of both a US
+# machine's clock and CI's UTC clock for much of the day, so a test that
+# uses the machine's date (datetime.now(), date.today()) instead of the
+# app's get_local_date() fails right away instead of only late at night.
+TEST_TIMEZONE = 'Pacific/Kiritimati'
+
+
+@pytest.fixture(autouse=True)
+def pinned_timezone(monkeypatch):
+    monkeypatch.setenv('TIMEZONE', TEST_TIMEZONE)
+
+
 @pytest.fixture
 def app():
     """Create and configure a Flask app for testing."""
