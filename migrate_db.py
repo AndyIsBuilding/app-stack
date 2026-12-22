@@ -3,7 +3,7 @@ import sqlite3
 import os
 import sys
 
-from workout_schema import WORKOUT_TABLES_SQL
+from workout_schema import WORKOUT_TABLES_SQL, ensure_columns
 
 def migrate_database(db_path):
     """
@@ -165,7 +165,8 @@ def migrate_database(db_path):
         #    statement at a time: executescript() would commit mid-transaction.
         for statement in filter(None, (q.strip() for q in WORKOUT_TABLES_SQL.split(';'))):
             c.execute(statement)
-        print("Created workout planner tables if they didn't exist")
+        ensure_columns(c)
+        print("Created workout planner tables and columns if they didn't exist")
 
         # Commit the transaction
         conn.commit()

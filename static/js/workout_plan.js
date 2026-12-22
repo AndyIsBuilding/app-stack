@@ -89,7 +89,7 @@
         const ex = byId[item.exercise_id];
         const isCardio = ex.kind === 'cardio';
         const targets = isCardio
-            ? field('target_duration', item.target_duration, 'Minutes') + field('target_distance', item.target_distance, 'Miles') + field('target_intensity', item.target_intensity, 'Level')
+            ? field('target_duration', item.target_duration, 'Minutes') + field('target_distance', item.target_distance, 'Miles') + field('target_intensity', item.target_intensity, 'Level') + (ex.tracks_rpm ? field('target_rpm', item.target_rpm, 'RPM') : '')
             : field('target_sets', item.target_sets, 'Sets', 'numeric') + field('target_weight', item.target_weight, weightLabel(ex, item.equipment));
         const equipment = isCardio ? '' : `<select class="wk-chip-select" data-field="equipment" aria-label="Equipment">
             ${WK_EQUIPMENT.map(o => `<option ${o === item.equipment ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;

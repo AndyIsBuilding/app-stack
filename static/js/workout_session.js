@@ -100,6 +100,7 @@
                 <td>${numInput('duration_min', s.duration_min, 'inputmode="decimal" aria-label="Minutes" placeholder="min"')}</td>
                 <td>${numInput('distance_mi', s.distance_mi, 'inputmode="decimal" aria-label="Miles" placeholder="mi"')}</td>
                 <td>${numInput('intensity', s.intensity, 'inputmode="decimal" aria-label="Level" placeholder="lvl"')}</td>
+                ${ex.tracks_rpm ? `<td>${numInput('rpm', s.rpm, 'inputmode="decimal" aria-label="RPM" placeholder="rpm"')}</td>` : ''}
                 <td style="width:48px">${doneBtn}</td><td class="wk-set-remove">${remove}</td></tr>`;
         }
         return `<tr class="${cls}" data-set="${i}">
@@ -130,7 +131,7 @@
                 : 'Bodyweight not logged.'}</div>`;
         }
         const head = isCardio
-            ? '<tr><th>Min</th><th>Miles</th><th>Level</th><th>Done</th><th></th></tr>'
+            ? `<tr><th>Min</th><th>Miles</th><th>Level</th>${ex.tracks_rpm ? '<th>RPM</th>' : ''}<th>Done</th><th></th></tr>`
             : `<tr><th>Set</th><th>${countsBw(ex) ? '+lb' : perArm(ex) ? 'lb each' : 'lb'}</th><th>Reps</th><th>Done</th><th></th></tr>`;
         return `<section class="wk-card wk-exercise" data-ex="${idx}">
             <div class="wk-exercise-head">
@@ -275,7 +276,7 @@
             case 'add-set': {
                 // Copy the previous set: most sets repeat the same weight and reps.
                 const last = ex.sets[ex.sets.length - 1];
-                const copy = last ? { ...last } : { weight: null, reps: null, duration_min: null, distance_mi: null, intensity: null };
+                const copy = last ? { ...last } : { weight: null, reps: null, duration_min: null, distance_mi: null, intensity: null, rpm: null };
                 copy.done = true;  // you add a set after doing it
                 ex.sets.push(copy);
                 rerenderCard(idx);
@@ -307,10 +308,10 @@
     document.getElementById('wk-add-exercise').addEventListener('click', () => {
         WK.openPicker(WK_LIBRARY, ex => {
             const isCardio = ex.kind === 'cardio';
-            const first = { weight: null, reps: null, duration_min: null, distance_mi: null, intensity: null, done: true };
+            const first = { weight: null, reps: null, duration_min: null, distance_mi: null, intensity: null, rpm: null, done: true };
             state.exercises.push({
                 exercise_id: ex.id, name: ex.name, kind: ex.kind, muscle_group: ex.muscle_group,
-                is_bodyweight: ex.is_bodyweight, bodyweight_pct: ex.bodyweight_pct,
+                is_bodyweight: ex.is_bodyweight, bodyweight_pct: ex.bodyweight_pct, tracks_rpm: ex.tracks_rpm,
                 equipment: ex.default_equipment, notes: '', last: null,
                 sets: isCardio ? [first] : [],
             });

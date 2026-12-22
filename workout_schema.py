@@ -28,6 +28,9 @@ NO_BODYWEIGHT_EQUIPMENT = {'Machine', 'Cable'}
 MUSCLE_GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Traps',
                  'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Full Body', 'Cardio']
 
+# Cardio exercises that log RPM (cadence) alongside time, distance and level.
+RPM_EXERCISES = {'Elliptical'}
+
 # name, kind, muscle_group, default_equipment, is_bodyweight, bodyweight_pct
 SEED_EXERCISES = [
     ('Bicep Curl', 'strength', 'Biceps', 'Dumbbell', 0, 100),
@@ -74,6 +77,7 @@ CREATE TABLE IF NOT EXISTS exercises (
     default_equipment TEXT,
     is_bodyweight INTEGER DEFAULT 0,
     bodyweight_pct REAL DEFAULT 100,
+    tracks_rpm INTEGER DEFAULT 0,
     archived INTEGER DEFAULT 0,
     created_at TEXT,
     FOREIGN KEY (user_id) REFERENCES users(id),
@@ -104,6 +108,7 @@ CREATE TABLE IF NOT EXISTS workout_template_exercises (
     target_duration REAL,
     target_distance REAL,
     target_intensity REAL,
+    target_rpm REAL,
     FOREIGN KEY (template_id) REFERENCES workout_templates(id),
     FOREIGN KEY (exercise_id) REFERENCES exercises(id)
 );
@@ -143,6 +148,7 @@ CREATE TABLE IF NOT EXISTS workout_sets (
     duration_min REAL,
     distance_mi REAL,
     intensity REAL,
+    rpm REAL,
     done INTEGER DEFAULT 1,
     FOREIGN KEY (session_exercise_id) REFERENCES workout_session_exercises(id)
 );
@@ -154,18 +160,37 @@ CREATE TABLE IF NOT EXISTS workout_data_updates (
 '''
 
 
+# Columns added after the tables first shipped. CREATE TABLE IF NOT EXISTS
+# won't add them to an existing table, so ensure_columns() does.
+ADDED_COLUMNS = [
+    ('exercises', 'tracks_rpm', 'INTEGER DEFAULT 0'),
+    ('workout_template_exercises', 'target_rpm', 'REAL'),
+    ('workout_sets', 'rpm', 'REAL'),
+]
+
+
+def ensure_columns(conn):
+    """Add any ADDED_COLUMNS an older database is missing (idempotent)."""
+    for table, column, decl in ADDED_COLUMNS:
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 def create_workout_tables(conn):
-    """Create all workout tables (idempotent)."""
+    """Create all workout tables and any newer columns (idempotent)."""
     conn.executescript(WORKOUT_TABLES_SQL)
+    ensure_columns(conn)
 
 
 def seed_exercises(conn, user_id, created_at=None):
     """Give a user the starter exercise library. Skips names they already have."""
     conn.executemany(
         '''INSERT OR IGNORE INTO exercises
-           (user_id, name, kind, muscle_group, default_equipment, is_bodyweight, bodyweight_pct, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-        [(user_id, *row, created_at) for row in SEED_EXERCISES])
+           (user_id, name, kind, muscle_group, default_equipment, is_bodyweight, bodyweight_pct,
+            tracks_rpm, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+        [(user_id, *row, 1 if row[0] in RPM_EXERCISES else 0, created_at) for row in SEED_EXERCISES])
 
 
 # One-off changes to exercise libraries that were seeded before the defaults
@@ -182,6 +207,9 @@ DATA_UPDATES = [
             WHERE name = 'Push-Up' AND is_bodyweight = 1 AND bodyweight_pct = 100""", ()),
         ("""UPDATE exercises SET is_bodyweight = 1, bodyweight_pct = 80
             WHERE name = 'Squat' AND is_bodyweight = 0 AND bodyweight_pct = 100""", ()),
+    ]),
+    ('2026-12-elliptical-rpm', [
+        ("UPDATE exercises SET tracks_rpm = 1 WHERE name = 'Elliptical' AND kind = 'cardio'", ()),
     ]),
 ]
 

@@ -8,6 +8,7 @@
 
     function row(e) {
         const tags = [e.kind === 'cardio' ? 'Cardio' : e.default_equipment];
+        if (e.tracks_rpm) tags.push('RPM');
         if (e.is_bodyweight) {
             const bw = `Bodyweight${e.bodyweight_pct < 100 ? ' ' + WK.fmt(e.bodyweight_pct) + '%' : ''}`;
             if (tags[0] === 'Bodyweight') tags[0] = bw; else tags.push(bw);
@@ -40,6 +41,7 @@
             b.setAttribute('aria-checked', b.dataset.kind === k);
         });
         document.getElementById('ex-strength-fields').classList.toggle('hidden', k === 'cardio');
+        document.getElementById('ex-cardio-fields').classList.toggle('hidden', k !== 'cardio');
     }
 
     function syncPct() {
@@ -54,6 +56,7 @@
         document.getElementById('ex-equipment').value = e && e.kind !== 'cardio' ? e.default_equipment : 'Dumbbell';
         document.getElementById('ex-bodyweight').checked = !!(e && e.is_bodyweight);
         document.getElementById('ex-pct').value = e ? e.bodyweight_pct : 100;
+        document.getElementById('ex-rpm').checked = !!(e && e.tracks_rpm);
         document.getElementById('ex-archived-input').checked = !!(e && e.archived);
         document.getElementById('ex-archived-label').classList.toggle('hidden', !e);
         setKind(e ? e.kind : 'strength');
@@ -84,6 +87,7 @@
                 default_equipment: document.getElementById('ex-equipment').value,
                 is_bodyweight: document.getElementById('ex-bodyweight').checked,
                 bodyweight_pct: document.getElementById('ex-pct').value,
+                tracks_rpm: document.getElementById('ex-rpm').checked,
                 archived: document.getElementById('ex-archived-input').checked,
             });
             const i = library.findIndex(x => x.id === data.exercise.id);

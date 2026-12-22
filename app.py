@@ -2869,7 +2869,7 @@ def _session_stat_rows(conn, user_id, where='', params=()):
                wse.id AS wse_id, wse.equipment,
                e.id AS exercise_id, e.name AS exercise_name, e.kind, e.muscle_group,
                e.is_bodyweight, e.bodyweight_pct,
-               s.weight, s.reps, s.duration_min, s.distance_mi, s.intensity
+               s.weight, s.reps, s.duration_min, s.distance_mi, s.intensity, s.rpm
         FROM workout_sets s
         JOIN workout_session_exercises wse ON s.session_exercise_id = wse.id
         JOIN workout_sessions ws ON wse.session_id = ws.id
@@ -2928,6 +2928,8 @@ def summarize_sets(kind, sets, equipment=None):
             parts.append(f"{_fmt_num(s['distance_mi'])} mi")
         if s['intensity']:
             parts.append(f"level {_fmt_num(s['intensity'])}")
+        if s['rpm']:
+            parts.append(f"{_fmt_num(s['rpm'])} rpm")
         return ' · '.join(parts)
     groups = []
     for s in sets:
@@ -2971,7 +2973,7 @@ def last_performance(conn, user_id, exercise_id, before_date, exclude_session_id
     row = (query(True) if equipment else None) or query(False)
     if row is None:
         return None
-    sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity FROM workout_sets
+    sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity, rpm FROM workout_sets
                            WHERE session_exercise_id = ? AND done = 1 ORDER BY set_number""",
                         (row['id'],)).fetchall()
     volume = 0
@@ -2989,10 +2991,10 @@ def load_session(conn, session_id, user_id):
         return None
     data = dict(session_row)
     data['exercises'] = []
-    for wse in conn.execute("""SELECT wse.*, e.name, e.kind, e.muscle_group, e.is_bodyweight, e.bodyweight_pct
+    for wse in conn.execute("""SELECT wse.*, e.name, e.kind, e.muscle_group, e.is_bodyweight, e.bodyweight_pct, e.tracks_rpm
                                FROM workout_session_exercises wse JOIN exercises e ON wse.exercise_id = e.id
                                WHERE wse.session_id = ? ORDER BY wse.position, wse.id""", (session_id,)):
-        sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity, done
+        sets = conn.execute("""SELECT weight, reps, duration_min, distance_mi, intensity, rpm, done
                                FROM workout_sets WHERE session_exercise_id = ? ORDER BY set_number""",
                             (wse['id'],)).fetchall()
         last = last_performance(conn, user_id, wse['exercise_id'], data['date'], session_id, wse['equipment'])
@@ -3003,6 +3005,7 @@ def load_session(conn, session_id, user_id):
             'muscle_group': wse['muscle_group'],
             'is_bodyweight': bool(wse['is_bodyweight']),
             'bodyweight_pct': wse['bodyweight_pct'],
+            'tracks_rpm': bool(wse['tracks_rpm']),
             'equipment': wse['equipment'],
             'notes': wse['notes'] or '',
             'sets': [dict(s) | {'done': bool(s['done'])} for s in sets],
@@ -3018,7 +3021,12 @@ def exercise_library(conn, user_id, include_archived=False):
     if not include_archived:
         sql += " AND archived = 0"
     rows = conn.execute(sql + " ORDER BY kind DESC, muscle_group, name", (user_id,)).fetchall()
-    return [dict(r) | {'is_bodyweight': bool(r['is_bodyweight']), 'archived': bool(r['archived'])} for r in rows]
+    return [_exercise_json(r) for r in rows]
+
+
+def _exercise_json(row):
+    return dict(row) | {'is_bodyweight': bool(row['is_bodyweight']), 'tracks_rpm': bool(row['tracks_rpm']),
+                        'archived': bool(row['archived'])}
 
 
 def _owned_exercises(conn, user_id, ids):
@@ -3131,16 +3139,18 @@ def workout_start():
                 src = prev[0] if prev else {}
                 rows = [(None, None, src.get('duration_min') or te['target_duration'],
                          src.get('distance_mi') or te['target_distance'],
-                         src.get('intensity') or te['target_intensity'])]
+                         src.get('intensity') or te['target_intensity'],
+                         src.get('rpm') or te['target_rpm'])]
             else:
                 count = te['target_sets'] or len(prev) or 3
                 rows = []
                 for i in range(count):
                     p = prev[min(i, len(prev) - 1)] if prev else None
-                    rows.append((p['weight'] if p else te['target_weight'], None, None, None, None))
+                    rows.append((p['weight'] if p else te['target_weight'], None, None, None, None, None))
             conn.executemany("""INSERT INTO workout_sets
-                                (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity, done)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
+                                (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity,
+                                 rpm, done)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)""",
                              [(wse_id, n + 1, *r) for n, r in enumerate(rows)])
     conn.commit()
     conn.close()
@@ -3199,10 +3209,11 @@ def workout_session_save(session_id):
         for n, s in enumerate((ex.get('sets') or [])[:50]):
             rows.append((wse_id, n + 1, _num(s.get('weight')), _num(s.get('reps'), int),
                          _num(s.get('duration_min')), _num(s.get('distance_mi')), _num(s.get('intensity')),
-                         1 if s.get('done') else 0))
+                         _num(s.get('rpm')), 1 if s.get('done') else 0))
         conn.executemany("""INSERT INTO workout_sets
-                            (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity, done)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", rows)
+                            (session_exercise_id, set_number, weight, reps, duration_min, distance_mi, intensity,
+                             rpm, done)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", rows)
 
     completed = 1 if payload.get('completed') else 0
     conn.execute("""UPDATE workout_sessions SET name = ?, date = ?, notes = ?, completed = ?,
@@ -3298,7 +3309,7 @@ def workout_plan_edit(template_id=None):
                      'start': t['schedule_start'] or plan['start']})
         plan['exercises'] = [dict(r) for r in conn.execute(
             """SELECT exercise_id, equipment, target_sets, target_weight,
-                      target_duration, target_distance, target_intensity
+                      target_duration, target_distance, target_intensity, target_rpm
                FROM workout_template_exercises WHERE template_id = ? ORDER BY position, id""", (t['id'],))]
     library = exercise_library(conn, current_user.id)
     conn.close()
@@ -3356,11 +3367,12 @@ def workout_plan_save():
         equipment = ex.get('equipment') if ex.get('equipment') in EQUIPMENT_OPTIONS else meta['default_equipment']
         conn.execute("""INSERT INTO workout_template_exercises
                         (template_id, exercise_id, position, equipment, target_sets, target_reps, target_weight,
-                         target_duration, target_distance, target_intensity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         target_duration, target_distance, target_intensity, target_rpm)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                      (template_id, meta['id'], pos, equipment, _num(ex.get('target_sets'), int),
                       None, _num(ex.get('target_weight')),  # reps are chosen on the day
                       _num(ex.get('target_duration')), _num(ex.get('target_distance')),
-                      _num(ex.get('target_intensity'))))
+                      _num(ex.get('target_intensity')), _num(ex.get('target_rpm'))))
         pos += 1
     conn.commit()
     conn.close()
@@ -3399,26 +3411,28 @@ def _exercise_fields(p):
     kind = 'cardio' if p.get('kind') == 'cardio' else 'strength'
     muscle = p.get('muscle_group') if p.get('muscle_group') in MUSCLE_GROUPS else None
     if kind == 'cardio':
-        return name, kind, 'Cardio', CARDIO_EQUIPMENT, 0, 100
+        tracks_rpm = 1 if p.get('tracks_rpm') in (True, 1, '1', 'on', 'true') else 0
+        return name, kind, 'Cardio', CARDIO_EQUIPMENT, 0, 100, tracks_rpm
     equipment = p.get('default_equipment') if p.get('default_equipment') in EQUIPMENT_OPTIONS else 'Dumbbell'
     is_bw = 1 if p.get('is_bodyweight') in (True, 1, '1', 'on', 'true') else 0
     pct = _num(p.get('bodyweight_pct')) or 100
-    return name, kind, muscle, equipment, is_bw, min(pct, 100)
+    return name, kind, muscle, equipment, is_bw, min(pct, 100), 0
 
 
 @app.route('/workouts/exercises/save', methods=['POST'])
 @login_required
 def workout_exercise_save():
     p = request.get_json(silent=True) or {}
-    name, kind, muscle, equipment, is_bw, pct = _exercise_fields(p)
+    name, kind, muscle, equipment, is_bw, pct, tracks_rpm = _exercise_fields(p)
     if not name:
         return _json_error('Exercise name is required')
     conn = workout_db()
     try:
         if p.get('id'):
             cur = conn.execute("""UPDATE exercises SET name = ?, kind = ?, muscle_group = ?, default_equipment = ?,
-                                  is_bodyweight = ?, bodyweight_pct = ?, archived = ? WHERE id = ? AND user_id = ?""",
-                               (name, kind, muscle, equipment, is_bw, pct, 1 if p.get('archived') else 0,
+                                  is_bodyweight = ?, bodyweight_pct = ?, tracks_rpm = ?, archived = ?
+                                  WHERE id = ? AND user_id = ?""",
+                               (name, kind, muscle, equipment, is_bw, pct, tracks_rpm, 1 if p.get('archived') else 0,
                                 p['id'], current_user.id))
             if cur.rowcount == 0:
                 conn.close()
@@ -3426,8 +3440,9 @@ def workout_exercise_save():
             exercise_id = p['id']
         else:
             exercise_id = conn.execute("""INSERT INTO exercises (user_id, name, kind, muscle_group, default_equipment,
-                                          is_bodyweight, bodyweight_pct, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                                       (current_user.id, name, kind, muscle, equipment, is_bw, pct,
+                                          is_bodyweight, bodyweight_pct, tracks_rpm, created_at)
+                                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                       (current_user.id, name, kind, muscle, equipment, is_bw, pct, tracks_rpm,
                                         _now_iso())).lastrowid
         conn.commit()
     except sqlite3.IntegrityError:
@@ -3436,8 +3451,7 @@ def workout_exercise_save():
     row = conn.execute("SELECT * FROM exercises WHERE id = ?", (exercise_id,)).fetchone()
     conn.close()
     return jsonify({'success': True,
-                    'exercise': dict(row) | {'is_bodyweight': bool(row['is_bodyweight']),
-                                             'archived': bool(row['archived'])},
+                    'exercise': _exercise_json(row),
                     'toast': {'message': f'Saved {name}', 'category': 'success'}})
 
 
@@ -3516,7 +3530,8 @@ def workout_exercise_api(exercise_id):
         s = by_session.setdefault(key, {'session_id': r['session_id'], 'date': r['date'],
                                         'equipment': r['equipment'], 'volume': 0, 'reps': 0, 'sets': 0,
                                         'top_load': 0, 'e1rm': None, 'top_set': '',
-                                        'duration_min': 0, 'distance_mi': 0, 'intensity': None})
+                                        'duration_min': 0, 'distance_mi': 0, 'intensity': None,
+                                        'rpm': None, '_rpms': []})
         s['sets'] += 1
         if ex['kind'] == 'strength':
             # Top set and 1RM use the weight as entered (per dumbbell / per cable);
@@ -3536,8 +3551,12 @@ def workout_exercise_api(exercise_id):
             s['distance_mi'] += r['distance_mi'] or 0
             if r['intensity'] is not None:
                 s['intensity'] = max(s['intensity'] or 0, r['intensity'])
+            if r['rpm'] is not None:
+                s['_rpms'].append(r['rpm'])
     points = []
     for s in by_session.values():
+        rpms = s.pop('_rpms')
+        s['rpm'] = round(sum(rpms) / len(rpms)) if rpms else None  # average across the session's rows
         s['volume'] = round(s['volume'])
         s['top_load'] = round(s['top_load'], 1)
         s['e1rm'] = round(s['e1rm'], 1) if s['e1rm'] else None
@@ -3545,7 +3564,8 @@ def workout_exercise_api(exercise_id):
                      if s['duration_min'] and s['distance_mi'] else None)
         points.append(s)
     return jsonify({'exercise': {'id': ex['id'], 'name': ex['name'], 'kind': ex['kind'],
-                                 'is_bodyweight': bool(ex['is_bodyweight'])},
+                                 'is_bodyweight': bool(ex['is_bodyweight']),
+                                 'tracks_rpm': bool(ex['tracks_rpm'])},
                     'points': points})
 
 

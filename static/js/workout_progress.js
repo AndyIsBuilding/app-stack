@@ -190,6 +190,7 @@
         const labels = points.map(p => shortDate(p.date));
 
         if (isCardio) {
+            const showRpm = exercise.tracks_rpm || points.some(p => p.rpm);
             const hasPace = points.some(p => p.pace);
             document.getElementById('ex-caption').textContent = hasPace
                 ? 'Minutes per session. Pace (min/mi) is in the tooltip and table.'
@@ -207,6 +208,7 @@
                             if (p.distance_mi) out.push(`${fmt(p.distance_mi, 2)} mi`);
                             if (p.pace) out.push(`${fmt(p.pace, 2)} min/mi`);
                             if (p.intensity) out.push(`Level ${fmt(p.intensity)}`);
+                            if (p.rpm) out.push(`${fmt(p.rpm)} RPM`);
                             return out;
                         },
                     } } },
@@ -225,10 +227,10 @@
                 },
             });
             document.getElementById('ex-table').innerHTML =
-                '<thead><tr><th>Date</th><th class="r">Min</th><th class="r">Miles</th><th class="r">Pace</th><th class="r">Level</th></tr></thead><tbody>' +
+                '<thead><tr><th>Date</th><th class="r">Min</th><th class="r">Miles</th><th class="r">Pace</th><th class="r">Level</th>' + (showRpm ? '<th class="r">RPM</th>' : '') + '</tr></thead><tbody>' +
                 points.slice().reverse().map(p => `<tr><td>${esc(p.date)}</td><td class="r">${fmt(p.duration_min)}</td>
                     <td class="r">${fmt(p.distance_mi, 2)}</td><td class="r">${p.pace ? fmt(p.pace, 2) : ''}</td>
-                    <td class="r">${fmt(p.intensity)}</td></tr>`).join('') + '</tbody>';
+                    <td class="r">${fmt(p.intensity)}</td>${showRpm ? `<td class="r">${p.rpm ? fmt(p.rpm) : ''}</td>` : ''}</tr>`).join('') + '</tbody>';
             return;
         }
 

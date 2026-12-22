@@ -312,3 +312,52 @@ def test_progress_apis(logged_in, app):
     assert points[-1]['e1rm'] == pytest.approx(66.7, 0.01)
     assert points[-1]['volume'] == 3000
     assert b'Squat' in logged_in.get('/workouts/progress').data
+
+
+# ------------------------------------------------------------ cardio RPM
+
+def test_elliptical_logs_rpm(logged_in, app):
+    ell = exercise_id(app, 'Elliptical')
+    with db(app) as conn:
+        flags = dict(conn.execute("SELECT name, tracks_rpm FROM exercises WHERE kind = 'cardio'").fetchall())
+    assert flags['Elliptical'] == 1 and flags['Run'] == 0
+
+    res = make_plan(logged_in, app, exercises=[{'exercise_id': ell, 'target_duration': 30, 'target_rpm': 140}])
+    plan_id = res.get_json()['id']
+    sid = session_id_from(logged_in.post('/workouts/start', data={'date': today().isoformat(),
+                                                                   'template_id': plan_id}))
+    with db(app) as conn:
+        row = conn.execute("SELECT duration_min, distance_mi, rpm FROM workout_sets").fetchone()
+    assert (row['duration_min'], row['distance_mi'], row['rpm']) == (30, None, 140)  # distance stays optional
+
+    logged_in.post(f'/workouts/session/{sid}/save', json={
+        'name': 'Cardio', 'date': today().isoformat(),
+        'exercises': [{'exercise_id': ell, 'sets': [{'duration_min': 20, 'rpm': 150, 'done': True},
+                                                    {'duration_min': 10, 'rpm': 130, 'done': True}]}]})
+    points = logged_in.get(f'/api/workouts/exercise/{ell}').get_json()['points']
+    assert points[-1]['rpm'] == 140 and points[-1]['duration_min'] == 30
+    assert points[-1]['distance_mi'] == 0
+
+
+def test_exercise_rpm_flag_is_saved(logged_in, app):
+    res = logged_in.post('/workouts/exercises/save', json={'name': 'Spin Bike', 'kind': 'cardio', 'tracks_rpm': True},
+                         headers=AJAX)
+    assert res.get_json()['exercise']['tracks_rpm'] is True
+    res = logged_in.post('/workouts/exercises/save', json={'name': 'Curl 2', 'kind': 'strength', 'tracks_rpm': True},
+                         headers=AJAX)
+    assert res.get_json()['exercise']['tracks_rpm'] is False  # strength exercises don't log RPM
+
+
+def test_old_database_gets_rpm_columns(tmp_path):
+    from workout_schema import create_workout_tables, WORKOUT_TABLES_SQL
+    conn = sqlite3.connect(tmp_path / 'old.db')
+    old_sql = (WORKOUT_TABLES_SQL.replace('    tracks_rpm INTEGER DEFAULT 0,\n', '')
+               .replace('    target_rpm REAL,\n', '').replace('    rpm REAL,\n', ''))
+    conn.executescript(old_sql)
+    conn.execute("INSERT INTO exercises (user_id, name, kind) VALUES (1, 'Elliptical', 'cardio')")
+    create_workout_tables(conn)
+    apply_data_updates(conn)
+    for table, col in [('exercises', 'tracks_rpm'), ('workout_template_exercises', 'target_rpm'),
+                       ('workout_sets', 'rpm')]:
+        assert col in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    assert conn.execute("SELECT tracks_rpm FROM exercises WHERE name = 'Elliptical'").fetchone()[0] == 1
