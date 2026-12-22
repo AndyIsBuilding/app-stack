@@ -13,7 +13,7 @@ from workout_schema import (
     KG_TO_LBS, EQUIPMENT_OPTIONS, CARDIO_EQUIPMENT, MUSCLE_GROUPS,
     create_workout_tables, seed_exercises, parse_weekdays, is_scheduled_on,
     describe_schedule, effective_load, estimated_1rm, set_volume, PER_ARM_EQUIPMENT,
-    NO_BODYWEIGHT_EQUIPMENT, apply_data_updates,
+    NO_BODYWEIGHT_EQUIPMENT, apply_data_updates, cardio_stats, describe_cardio,
 )
 
 # Configure logging
@@ -2886,11 +2886,16 @@ def _set_volume(row):
 
 
 def session_totals(conn, user_id, session_ids):
-    """{session_id: {volume, sets, cardio_min, distance}} for done sets."""
-    totals = {sid: {'volume': 0, 'sets': 0, 'cardio_min': 0, 'distance': 0} for sid in session_ids}
+    """{session_id: {volume, sets, cardio_min, distance, cardio}} for done sets.
+
+    `cardio` lists each cardio exercise as {'name', 'text'}, where text shows
+    only what was logged, e.g. '30 min · 145 rpm' or '30 min · 3 mi · 10:00/mi'.
+    """
+    totals = {sid: {'volume': 0, 'sets': 0, 'cardio_min': 0, 'distance': 0, 'cardio': []} for sid in session_ids}
     if not session_ids:
         return totals
     marks = ','.join('?' * len(session_ids))
+    cardio_rows = {}  # wse_id -> (session_id, exercise name, rows), in workout order
     for r in _session_stat_rows(conn, user_id, f'AND ws.id IN ({marks})', tuple(session_ids)):
         t = totals[r['session_id']]
         if r['kind'] == 'strength':
@@ -2899,6 +2904,11 @@ def session_totals(conn, user_id, session_ids):
         else:
             t['cardio_min'] += r['duration_min'] or 0
             t['distance'] += r['distance_mi'] or 0
+            cardio_rows.setdefault(r['wse_id'], (r['session_id'], r['exercise_name'], []))[2].append(r)
+    for session_id, name, rows in cardio_rows.values():
+        text = describe_cardio(cardio_stats(rows))
+        if text:
+            totals[session_id]['cardio'].append({'name': name, 'text': text})
     for t in totals.values():
         t['volume'] = round(t['volume'])
         t['cardio_min'] = round(t['cardio_min'], 1)
@@ -2920,17 +2930,7 @@ def summarize_sets(kind, sets, equipment=None):
     if not sets:
         return ''
     if kind == 'cardio':
-        s = sets[0]
-        parts = []
-        if s['duration_min']:
-            parts.append(f"{_fmt_num(s['duration_min'])} min")
-        if s['distance_mi']:
-            parts.append(f"{_fmt_num(s['distance_mi'])} mi")
-        if s['intensity']:
-            parts.append(f"level {_fmt_num(s['intensity'])}")
-        if s['rpm']:
-            parts.append(f"{_fmt_num(s['rpm'])} rpm")
-        return ' · '.join(parts)
+        return describe_cardio(cardio_stats(sets))
     groups = []
     for s in sets:
         key = (s['weight'], s['reps'])
@@ -3530,8 +3530,7 @@ def workout_exercise_api(exercise_id):
         s = by_session.setdefault(key, {'session_id': r['session_id'], 'date': r['date'],
                                         'equipment': r['equipment'], 'volume': 0, 'reps': 0, 'sets': 0,
                                         'top_load': 0, 'e1rm': None, 'top_set': '',
-                                        'duration_min': 0, 'distance_mi': 0, 'intensity': None,
-                                        'rpm': None, '_rpms': []})
+                                        '_cardio': []})
         s['sets'] += 1
         if ex['kind'] == 'strength':
             # Top set and 1RM use the weight as entered (per dumbbell / per cable);
@@ -3547,21 +3546,13 @@ def workout_exercise_api(exercise_id):
             if est and (s['e1rm'] is None or est > s['e1rm']):
                 s['e1rm'] = est
         else:
-            s['duration_min'] += r['duration_min'] or 0
-            s['distance_mi'] += r['distance_mi'] or 0
-            if r['intensity'] is not None:
-                s['intensity'] = max(s['intensity'] or 0, r['intensity'])
-            if r['rpm'] is not None:
-                s['_rpms'].append(r['rpm'])
+            s['_cardio'].append(r)
     points = []
     for s in by_session.values():
-        rpms = s.pop('_rpms')
-        s['rpm'] = round(sum(rpms) / len(rpms)) if rpms else None  # average across the session's rows
+        s.update(cardio_stats(s.pop('_cardio')))  # minutes, miles, level, average RPM, pace
         s['volume'] = round(s['volume'])
         s['top_load'] = round(s['top_load'], 1)
         s['e1rm'] = round(s['e1rm'], 1) if s['e1rm'] else None
-        s['pace'] = (round(s['duration_min'] / s['distance_mi'], 2)
-                     if s['duration_min'] and s['distance_mi'] else None)
         points.append(s)
     return jsonify({'exercise': {'id': ex['id'], 'name': ex['name'], 'kind': ex['kind'],
                                  'is_bodyweight': bool(ex['is_bodyweight']),

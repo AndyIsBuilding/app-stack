@@ -361,3 +361,36 @@ def test_old_database_gets_rpm_columns(tmp_path):
                        ('workout_sets', 'rpm')]:
         assert col in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
     assert conn.execute("SELECT tracks_rpm FROM exercises WHERE name = 'Elliptical'").fetchone()[0] == 1
+
+
+# ------------------------------------------------------------ cardio summaries
+
+def test_cardio_summary_shows_only_what_was_logged():
+    from workout_schema import cardio_stats, describe_cardio, format_pace
+    run = cardio_stats([{'duration_min': 28.5, 'distance_mi': 3, 'intensity': None, 'rpm': None}])
+    assert run['pace'] == 9.5 and format_pace(run['pace']) == '9:30'
+    assert describe_cardio(run) == '28.5 min · 3 mi · 9:30/mi'
+    ell = cardio_stats([{'duration_min': 20, 'distance_mi': None, 'intensity': 8, 'rpm': 150},
+                        {'duration_min': 10, 'distance_mi': None, 'intensity': 6, 'rpm': 130}])
+    assert describe_cardio(ell) == '30 min · level 8 · 140 rpm'
+    # an interval without miles doesn't count toward pace
+    mixed = cardio_stats([{'duration_min': 20, 'distance_mi': 2}, {'duration_min': 10, 'distance_mi': None}])
+    assert mixed['pace'] == 10
+
+
+def test_history_lists_cardio_details(logged_in, app):
+    d = today().isoformat()
+    sid = session_id_from(logged_in.post('/workouts/start', data={'date': d}))
+    logged_in.post(f'/workouts/session/{sid}/save', json={
+        'name': 'Cardio', 'date': d, 'completed': True,
+        'exercises': [{'exercise_id': exercise_id(app, 'Run'),
+                       'sets': [{'duration_min': 30, 'distance_mi': 3, 'done': True}]},
+                      {'exercise_id': exercise_id(app, 'Elliptical'),
+                       'sets': [{'duration_min': 20, 'rpm': 145, 'done': True}]}]})
+    for url in ['/workouts/history', '/workouts']:
+        page = logged_in.get(url).get_data(as_text=True)
+        assert 'Run: 30 min · 3 mi · 10:00/mi' in page
+        assert 'Elliptical: 20 min · 145 rpm' in page
+        assert '0 sets' not in page                     # cardio-only workout
+    points = logged_in.get(f"/api/workouts/exercise/{exercise_id(app, 'Run')}").get_json()['points']
+    assert points[-1]['pace'] == 10 and points[-1]['rpm'] is None

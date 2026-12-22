@@ -311,3 +311,59 @@ def estimated_1rm(load, reps):
     if not load or not reps or reps < 1 or reps > 12:
         return None
     return load if reps == 1 else load * (1 + reps / 30)
+
+
+# ---------------------------------------------------------------- cardio
+
+def cardio_stats(sets):
+    """Combine one exercise's cardio rows (intervals) into session numbers.
+
+    Minutes and miles add up, level is the highest, RPM is the average.
+    Pace (minutes per mile) uses only the rows that have a distance, so an
+    interval logged without miles doesn't slow it down.
+    """
+    def val(s, key):
+        v = s[key] if key in s.keys() else None
+        return v if v else None
+
+    sets = list(sets)
+    minutes = sum(val(s, 'duration_min') or 0 for s in sets)
+    miles = sum(val(s, 'distance_mi') or 0 for s in sets)
+    levels = [val(s, 'intensity') for s in sets if val(s, 'intensity')]
+    rpms = [val(s, 'rpm') for s in sets if val(s, 'rpm')]
+    paced_min = sum(val(s, 'duration_min') or 0 for s in sets if val(s, 'distance_mi'))
+    return {
+        'duration_min': round(minutes, 1),
+        'distance_mi': round(miles, 2),
+        'intensity': max(levels) if levels else None,
+        'rpm': round(sum(rpms) / len(rpms)) if rpms else None,
+        'pace': round(paced_min / miles, 2) if miles and paced_min else None,
+    }
+
+
+def format_pace(pace):
+    """9.5 -> '9:30' (minutes:seconds per mile)."""
+    if not pace:
+        return ''
+    minutes, seconds = divmod(round(pace * 60), 60)
+    return f'{minutes}:{seconds:02d}'
+
+
+def _num_text(n):
+    return str(int(n)) if float(n).is_integer() else f'{n:g}'
+
+
+def describe_cardio(stats):
+    """'30 min · 3 mi · 10:00/mi · level 8 · 145 rpm', leaving out what wasn't logged."""
+    parts = []
+    if stats['duration_min']:
+        parts.append(f"{_num_text(stats['duration_min'])} min")
+    if stats['distance_mi']:
+        parts.append(f"{_num_text(stats['distance_mi'])} mi")
+    if stats['pace']:
+        parts.append(f"{format_pace(stats['pace'])}/mi")
+    if stats['intensity']:
+        parts.append(f"level {_num_text(stats['intensity'])}")
+    if stats['rpm']:
+        parts.append(f"{_num_text(stats['rpm'])} rpm")
+    return ' · '.join(parts)

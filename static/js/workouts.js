@@ -15,6 +15,13 @@
         return Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: digits });
     };
 
+    // 9.5 minutes per mile -> '9:30'. Mirrors workout_schema.format_pace.
+    WK.pace = function (minutes) {
+        if (!minutes) return '';
+        const total = Math.round(minutes * 60);
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    };
+
     // POST JSON and surface server toasts. Resolves with the parsed body;
     // rejects (after showing a toast) when the server reports failure.
     WK.postJSON = async function (url, body, { quiet = false } = {}) {

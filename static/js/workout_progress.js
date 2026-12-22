@@ -190,11 +190,18 @@
         const labels = points.map(p => shortDate(p.date));
 
         if (isCardio) {
-            const showRpm = exercise.tracks_rpm || points.some(p => p.rpm);
-            const hasPace = points.some(p => p.pace);
-            document.getElementById('ex-caption').textContent = hasPace
-                ? 'Minutes per session. Pace (min/mi) is in the tooltip and table.'
-                : 'Minutes per session.';
+            // Show only what was logged: distance and pace for runs, RPM for
+            // the elliptical, level when it was entered. Time is always shown.
+            const has = key => points.some(p => p[key]);
+            const hasMiles = has('distance_mi'), hasRpm = has('rpm'), hasLevel = has('intensity');
+            const pace = p => p.pace ? WK.pace(p.pace) + '/mi' : '';
+            const details = p => [`${fmt(p.duration_min)} min`]
+                .concat(p.distance_mi ? [`${fmt(p.distance_mi, 2)} mi`] : [])
+                .concat(p.pace ? [pace(p)] : [])
+                .concat(p.intensity ? [`Level ${fmt(p.intensity)}`] : [])
+                .concat(p.rpm ? [`${fmt(p.rpm)} RPM`] : []);
+            document.getElementById('ex-caption').textContent = 'Minutes per session.'
+                + (has('pace') ? ' Pace (min:sec per mile) is in the tooltip and table.' : '');
             draw('ex-trend', {
                 type: 'line',
                 data: { labels, datasets: [lineDataset('Minutes', points.map(p => p.duration_min), SERIES[0])] },
@@ -202,35 +209,37 @@
                     maintainAspectRatio: false,
                     interaction: { mode: 'index', intersect: false },
                     plugins: { legend: { display: false }, tooltip: { ...tooltip, displayColors: false, callbacks: {
-                        label: item => {
-                            const p = points[item.dataIndex];
-                            const out = [`${fmt(p.duration_min)} min`];
-                            if (p.distance_mi) out.push(`${fmt(p.distance_mi, 2)} mi`);
-                            if (p.pace) out.push(`${fmt(p.pace, 2)} min/mi`);
-                            if (p.intensity) out.push(`Level ${fmt(p.intensity)}`);
-                            if (p.rpm) out.push(`${fmt(p.rpm)} RPM`);
-                            return out;
-                        },
+                        label: item => details(points[item.dataIndex]),
                     } } },
                     scales: axes({ yTitle: 'min' }),
                 },
             });
-            document.getElementById('ex-volume-title').textContent = 'Distance per session';
+
+            // Second chart: distance if any was logged, else average RPM.
+            const second = hasMiles || !hasRpm
+                ? { title: 'Distance per session', label: 'Miles', unit: 'mi', key: 'distance_mi', digits: 2 }
+                : { title: 'Average RPM per session', label: 'RPM', unit: 'rpm', key: 'rpm', digits: 0 };
+            document.getElementById('ex-volume-title').textContent = second.title;
             draw('ex-volume', {
                 type: 'bar',
-                data: { labels, datasets: [barDataset('Miles', points.map(p => p.distance_mi || null))] },
+                data: { labels, datasets: [barDataset(second.label, points.map(p => p[second.key] || null))] },
                 options: {
                     maintainAspectRatio: false,
                     plugins: { legend: { display: false }, tooltip: { ...tooltip, displayColors: false,
-                        callbacks: { label: item => `${fmt(item.raw, 2)} mi` } } },
-                    scales: axes({ yTitle: 'mi' }),
+                        callbacks: { label: item => `${fmt(item.raw, second.digits)} ${second.unit}` } } },
+                    scales: axes({ yTitle: second.unit }),
                 },
             });
+
+            const cols = [['Min', p => fmt(p.duration_min)]]
+                .concat(hasMiles ? [['Miles', p => fmt(p.distance_mi, 2)], ['Pace', pace]] : [])
+                .concat(hasLevel ? [['Level', p => fmt(p.intensity)]] : [])
+                .concat(hasRpm ? [['RPM', p => fmt(p.rpm)]] : []);
             document.getElementById('ex-table').innerHTML =
-                '<thead><tr><th>Date</th><th class="r">Min</th><th class="r">Miles</th><th class="r">Pace</th><th class="r">Level</th>' + (showRpm ? '<th class="r">RPM</th>' : '') + '</tr></thead><tbody>' +
-                points.slice().reverse().map(p => `<tr><td>${esc(p.date)}</td><td class="r">${fmt(p.duration_min)}</td>
-                    <td class="r">${fmt(p.distance_mi, 2)}</td><td class="r">${p.pace ? fmt(p.pace, 2) : ''}</td>
-                    <td class="r">${fmt(p.intensity)}</td>${showRpm ? `<td class="r">${p.rpm ? fmt(p.rpm) : ''}</td>` : ''}</tr>`).join('') + '</tbody>';
+                '<thead><tr><th>Date</th>' + cols.map(([h]) => `<th class="r">${h}</th>`).join('') + '</tr></thead><tbody>' +
+                points.slice().reverse().map(p => `<tr><td>${esc(p.date)}</td>`
+                    + cols.map(([, f]) => `<td class="r">${f(p) === '0' ? '' : esc(f(p))}</td>`).join('') + '</tr>').join('')
+                + '</tbody>';
             return;
         }
 

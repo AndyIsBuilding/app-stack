@@ -120,10 +120,11 @@
                     <div class="min-w-0">
                         <div class="wk-row-title truncate">{{ s.name }}</div>
                         <div class="wk-subtle">{{ s.date }}{% if not s.completed %} · not finished{% endif %}</div>
+                        {% for c in t.cardio %}<div class="wk-subtle truncate">{{ c.name }}: {{ c.text }}</div>{% endfor %}
                     </div>
                     <div class="text-right wk-num">
                         {% if t.volume %}<div class="font-bold">{{ '{:,}'.format(t.volume) }} lb</div>{% endif %}
-                        <div class="wk-subtle">{{ t.sets }} sets{% if t.cardio_min %} · {{ t.cardio_min|round|int }} min{% endif %}</div>
+                        <div class="wk-subtle">{% if t.sets or not t.cardio_min %}{{ t.sets }} sets{% endif %}{% if t.sets and t.cardio_min %} · {% endif %}{% if t.cardio_min %}{{ t.cardio_min|round|int }} min{% endif %}</div>
                     </div>
                 </a>
             {% endfor %}
