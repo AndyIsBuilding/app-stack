@@ -81,7 +81,7 @@
 
     // Dumbbells and cables are entered per arm.
     function weightLabel(ex, equipment) {
-        if (ex.is_bodyweight) return 'Added lb';
+        if (ex.is_bodyweight && !WK_NO_BODYWEIGHT.includes(equipment)) return 'Added lb';
         return WK_PER_ARM.includes(equipment) ? 'Starting lb each' : 'Starting lb';
     }
 

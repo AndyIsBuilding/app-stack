@@ -79,6 +79,7 @@
     const WK_LIBRARY = {{ library|tojson }};
     const WK_EQUIPMENT = {{ equipment_options|tojson }};
     const WK_PER_ARM = {{ per_arm_equipment|tojson }};
+    const WK_NO_BODYWEIGHT = {{ no_bodyweight_equipment|tojson }};
     const WK_URLS = { save: "{{ url_for('workout_plan_save') }}" };
 </script>
 <script src="{{ url_for('static', filename='js/workouts.js') }}?v={{ range(1, 10000) | random }}"></script>

@@ -10,6 +10,8 @@ Conventions:
   weights are a single total and count once.
 - For bodyweight exercises, a set's `weight` is *added* weight (e.g. a belt
   for dips); the effective load adds bodyweight * bodyweight_pct / 100.
+  On a machine or cable the body isn't the load, so only the entered weight
+  counts (e.g. a machine squat).
 - Only sets marked done count toward stats.
 """
 from datetime import date as date_cls
@@ -20,6 +22,8 @@ EQUIPMENT_OPTIONS = ['Dumbbell', 'Barbell', 'Machine', 'Cable', 'Bodyweight', 'K
 CARDIO_EQUIPMENT = 'Cardio'
 # Equipment where the entered weight is per arm, so volume counts it twice.
 PER_ARM_EQUIPMENT = {'Dumbbell', 'Cable'}
+# Equipment where a bodyweight exercise counts only the entered weight.
+NO_BODYWEIGHT_EQUIPMENT = {'Machine', 'Cable'}
 
 MUSCLE_GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Traps',
                  'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core', 'Full Body', 'Cardio']
@@ -33,7 +37,7 @@ SEED_EXERCISES = [
     ('Chest Fly', 'strength', 'Chest', 'Dumbbell', 0, 100),
     ('Romanian Deadlift', 'strength', 'Hamstrings', 'Dumbbell', 0, 100),
     ('Deadlift', 'strength', 'Hamstrings', 'Barbell', 0, 100),
-    ('Squat', 'strength', 'Quads', 'Dumbbell', 0, 100),
+    ('Squat', 'strength', 'Quads', 'Dumbbell', 1, 80),
     ('Lunge', 'strength', 'Quads', 'Dumbbell', 0, 100),
     ('Leg Press', 'strength', 'Quads', 'Machine', 0, 100),
     ('Leg Extension', 'strength', 'Quads', 'Machine', 0, 100),
@@ -46,10 +50,10 @@ SEED_EXERCISES = [
     ('Bent-Over Row', 'strength', 'Back', 'Dumbbell', 0, 100),
     ('Seated Row', 'strength', 'Back', 'Machine', 0, 100),
     ('Lat Pulldown', 'strength', 'Back', 'Machine', 0, 100),
-    ('Pull-Up', 'strength', 'Back', 'Bodyweight', 1, 100),
-    ('Pull-Up Negative', 'strength', 'Back', 'Bodyweight', 1, 100),
-    ('Dip', 'strength', 'Triceps', 'Bodyweight', 1, 100),
-    ('Bench Dip', 'strength', 'Triceps', 'Bodyweight', 1, 100),
+    ('Pull-Up', 'strength', 'Back', 'Bodyweight', 1, 95),
+    ('Pull-Up Negative', 'strength', 'Back', 'Bodyweight', 1, 95),
+    ('Dip', 'strength', 'Triceps', 'Bodyweight', 1, 95),
+    ('Bench Dip', 'strength', 'Triceps', 'Bodyweight', 1, 50),
     ('Tricep Extension', 'strength', 'Triceps', 'Dumbbell', 0, 100),
     ('Shrug', 'strength', 'Traps', 'Dumbbell', 0, 100),
     ('Run', 'cardio', 'Cardio', CARDIO_EQUIPMENT, 0, 100),
@@ -143,6 +147,10 @@ CREATE TABLE IF NOT EXISTS workout_sets (
     FOREIGN KEY (session_exercise_id) REFERENCES workout_session_exercises(id)
 );
 CREATE INDEX IF NOT EXISTS idx_workout_sets_wse ON workout_sets(session_exercise_id);
+CREATE TABLE IF NOT EXISTS workout_data_updates (
+    name TEXT PRIMARY KEY,
+    applied_at TEXT
+);
 '''
 
 
@@ -158,6 +166,35 @@ def seed_exercises(conn, user_id, created_at=None):
            (user_id, name, kind, muscle_group, default_equipment, is_bodyweight, bodyweight_pct, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
         [(user_id, *row, created_at) for row in SEED_EXERCISES])
+
+
+# One-off changes to exercise libraries that were seeded before the defaults
+# changed. Each runs once per database (recorded in workout_data_updates) and
+# only touches rows still holding the old default, so a user's own edits stay.
+DATA_UPDATES = [
+    ('2026-12-bodyweight-factors', [
+        ("""UPDATE exercises SET bodyweight_pct = 95
+            WHERE name IN ('Pull-Up', 'Pull-Up Negative', 'Dip')
+              AND is_bodyweight = 1 AND bodyweight_pct = 100""", ()),
+        ("""UPDATE exercises SET bodyweight_pct = 50
+            WHERE name = 'Bench Dip' AND is_bodyweight = 1 AND bodyweight_pct = 100""", ()),
+        ("""UPDATE exercises SET bodyweight_pct = 64
+            WHERE name = 'Push-Up' AND is_bodyweight = 1 AND bodyweight_pct = 100""", ()),
+        ("""UPDATE exercises SET is_bodyweight = 1, bodyweight_pct = 80
+            WHERE name = 'Squat' AND is_bodyweight = 0 AND bodyweight_pct = 100""", ()),
+    ]),
+]
+
+
+def apply_data_updates(conn, applied_at=None):
+    """Run any DATA_UPDATES this database hasn't had yet. Caller commits."""
+    done = {r[0] for r in conn.execute("SELECT name FROM workout_data_updates")}
+    for name, statements in DATA_UPDATES:
+        if name in done:
+            continue
+        for sql, params in statements:
+            conn.execute(sql, params)
+        conn.execute("INSERT INTO workout_data_updates (name, applied_at) VALUES (?, ?)", (name, applied_at))
 
 
 # ---------------------------------------------------------------- scheduling
@@ -209,10 +246,15 @@ def describe_schedule(schedule_type, weekdays, interval, start):
 
 # ---------------------------------------------------------------- set math
 
-def effective_load(weight, is_bodyweight, bodyweight_pct, bodyweight_lbs):
+def counts_bodyweight(is_bodyweight, equipment):
+    """Bodyweight exercises count bodyweight, except on a machine or cable."""
+    return bool(is_bodyweight) and equipment not in NO_BODYWEIGHT_EQUIPMENT
+
+
+def effective_load(weight, is_bodyweight, bodyweight_pct, bodyweight_lbs, equipment=None):
     """Pounds actually moved per rep."""
     load = weight or 0
-    if is_bodyweight and bodyweight_lbs:
+    if counts_bodyweight(is_bodyweight, equipment) and bodyweight_lbs:
         load += bodyweight_lbs * (bodyweight_pct if bodyweight_pct is not None else 100) / 100
     return load
 
@@ -226,12 +268,13 @@ def set_volume(weight, reps, equipment, is_bodyweight, bodyweight_pct, bodyweigh
     """Pounds moved in one set: (weight x arms + bodyweight share) x reps.
 
     e.g. 30 lb dumbbell curls x 10 reps = 30 x 2 x 10 = 600 lb.
-    Bodyweight is counted once, whatever the equipment.
+    e.g. squat with 20 lb dumbbells at 80% of 180 lb = (20 x 2 + 144) x reps.
+    Bodyweight is counted once, and not at all on a machine or cable.
     """
     if not reps:
         return 0
     load = (weight or 0) * weight_multiplier(equipment)
-    load = effective_load(load, is_bodyweight, bodyweight_pct, bodyweight_lbs)
+    load = effective_load(load, is_bodyweight, bodyweight_pct, bodyweight_lbs, equipment)
     return load * reps
 
 

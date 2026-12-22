@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash
 
 import app as app_module
 from workout_schema import (is_scheduled_on, describe_schedule, effective_load, estimated_1rm, set_volume,
-                            SEED_EXERCISES)
+                            SEED_EXERCISES, apply_data_updates)
 
 AJAX = {'X-Requested-With': 'XMLHttpRequest'}
 
@@ -84,6 +84,47 @@ def test_set_volume_counts_both_arms_for_dumbbells_and_cables():
     assert set_volume(100, 10, 'Machine', 0, 100, None) == 1000
     assert set_volume(0, 5, 'Bodyweight', 1, 100, 180) == 900     # bodyweight counted once
     assert set_volume(30, 0, 'Dumbbell', 0, 100, None) == 0
+
+
+def test_bodyweight_factors_and_squat_equipment():
+    bw = 200
+    assert set_volume(0, 10, 'Bodyweight', 1, 95, bw) == 1900      # pull-up / dip at 95%
+    assert set_volume(0, 10, 'Bodyweight', 1, 64, bw) == 1280      # push-up at 64%
+    assert set_volume(0, 10, 'Bodyweight', 1, 80, bw) == 1600      # bodyweight squat at 80%
+    assert set_volume(20, 10, 'Dumbbell', 1, 80, bw) == 2000       # (20 x 2 + 160) x 10
+    assert set_volume(100, 10, 'Machine', 1, 80, bw) == 1000       # machine squat: added weight only
+    assert set_volume(30, 10, 'Cable', 1, 80, bw) == 600           # cable squat: added weight only (per arm)
+    assert effective_load(100, 1, 80, bw, 'Machine') == 100
+    assert effective_load(20, 1, 80, bw, 'Dumbbell') == 180
+
+
+def test_seed_factors():
+    seeds = {row[0]: row for row in SEED_EXERCISES}
+    for name in ['Pull-Up', 'Pull-Up Negative', 'Dip']:
+        assert seeds[name][4:] == (1, 95)
+    assert seeds['Bench Dip'][4:] == (1, 50)
+    assert seeds['Push-Up'][4:] == (1, 64)
+    assert seeds['Squat'][4:] == (1, 80)
+
+
+def test_data_update_moves_old_defaults_once(app):
+    with db(app) as conn:
+        conn.executemany(
+            """INSERT INTO exercises (user_id, name, kind, is_bodyweight, bodyweight_pct)
+               VALUES (?, ?, 'strength', ?, ?)""",
+            [(7, 'Pull-Up', 1, 100), (7, 'Dip', 1, 90), (7, 'Bench Dip', 1, 100),
+             (7, 'Push-Up', 1, 100), (7, 'Squat', 0, 100)])
+        conn.execute("DELETE FROM workout_data_updates")
+        apply_data_updates(conn)
+        rows = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT name, is_bodyweight, bodyweight_pct FROM exercises WHERE user_id = 7")}
+        assert rows == {'Pull-Up': (1, 95), 'Dip': (1, 90),   # a custom 90% is kept
+                        'Bench Dip': (1, 50),
+                        'Push-Up': (1, 64), 'Squat': (1, 80)}
+        # runs once: a later edit back to 100% sticks
+        conn.execute("UPDATE exercises SET bodyweight_pct = 100 WHERE user_id = 7 AND name = 'Pull-Up'")
+        apply_data_updates(conn)
+        assert conn.execute("SELECT bodyweight_pct FROM exercises WHERE user_id = 7 AND name = 'Pull-Up'").fetchone()[0] == 100
 
 
 def test_load_and_1rm():
@@ -212,7 +253,7 @@ def test_save_session_totals_include_bodyweight(logged_in, app):
         ]})
     totals = res.get_json()['totals']
     assert totals['sets'] == 3                       # unchecked set not counted
-    assert totals['volume'] == round(176.4 * 5 + 1000 + 30 * 2 * 10)
+    assert totals['volume'] == round(176.4 * 0.95 * 5 + 1000 + 30 * 2 * 10)  # pull-ups at 95%
     assert totals['cardio_min'] == 20
 
 

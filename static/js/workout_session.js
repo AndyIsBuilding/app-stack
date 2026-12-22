@@ -18,12 +18,14 @@
     // ------------------------------------------------------------ totals
 
     const perArm = ex => WK_PER_ARM.includes(ex.equipment);
+    // Mirrors workout_schema.counts_bodyweight: not on a machine or cable.
+    const countsBw = ex => ex.is_bodyweight && !WK_NO_BODYWEIGHT.includes(ex.equipment);
 
     // Mirrors workout_schema.set_volume: dumbbell/cable weight is per arm and
-    // counts twice; bodyweight counts once.
+    // counts twice; bodyweight counts once (and not on a machine or cable).
     function setVolume(ex, s) {
         let load = (Number(s.weight) || 0) * (perArm(ex) ? 2 : 1);
-        if (ex.is_bodyweight && state.bodyweight) load += state.bodyweight * (ex.bodyweight_pct ?? 100) / 100;
+        if (countsBw(ex) && state.bodyweight) load += state.bodyweight * (ex.bodyweight_pct ?? 100) / 100;
         return load * (Number(s.reps) || 0);
     }
 
@@ -68,7 +70,7 @@
         document.getElementById('wk-total-sets').textContent = sets;
         document.getElementById('wk-total-cardio').textContent = Math.round(cardio);
         document.getElementById('wk-total-cardio-wrap').classList.toggle('hidden', !cardio);
-        const needsBw = !state.bodyweight && state.exercises.some(ex => ex.is_bodyweight);
+        const needsBw = !state.bodyweight && state.exercises.some(countsBw);
         document.getElementById('wk-bw-note').classList.toggle('hidden', !needsBw);
         document.getElementById('wk-finish-label').textContent = state.completed ? 'Save and close' : 'Finish workout';
     }
@@ -102,7 +104,7 @@
         }
         return `<tr class="${cls}" data-set="${i}">
             <td class="wk-set-num">${i + 1}</td>
-            <td>${numInput('weight', s.weight, `inputmode="decimal" aria-label="Set ${i + 1} weight" placeholder="${ex.is_bodyweight ? '0' : 'lb'}"`)}</td>
+            <td>${numInput('weight', s.weight, `inputmode="decimal" aria-label="Set ${i + 1} weight" placeholder="${countsBw(ex) ? '0' : 'lb'}"`)}</td>
             <td>${numInput('reps', s.reps, `inputmode="numeric" pattern="[0-9]*" aria-label="Set ${i + 1} reps" placeholder="${lastReps(ex, i) ?? 'reps'}"`)}</td>
             <td style="width:48px">${doneBtn}</td><td class="wk-set-remove">${remove}</td></tr>`;
     }
@@ -122,14 +124,14 @@
             const what = ex.equipment === 'Cable' ? 'cable' : 'dumbbell';
             hint += `<div class="wk-last">Weight is per ${what}; both arms count toward volume (×2).</div>`;
         }
-        if (ex.is_bodyweight) {
+        if (countsBw(ex)) {
             hint += `<div class="wk-last">Weight column = added weight. ${state.bodyweight
                 ? `Includes bodyweight ${WK.fmt(state.bodyweight)} lb${(ex.bodyweight_pct ?? 100) < 100 ? ` × ${WK.fmt(ex.bodyweight_pct)}%` : ''}.`
                 : 'Bodyweight not logged.'}</div>`;
         }
         const head = isCardio
             ? '<tr><th>Min</th><th>Miles</th><th>Level</th><th>Done</th><th></th></tr>'
-            : `<tr><th>Set</th><th>${ex.is_bodyweight ? '+lb' : perArm(ex) ? 'lb each' : 'lb'}</th><th>Reps</th><th>Done</th><th></th></tr>`;
+            : `<tr><th>Set</th><th>${countsBw(ex) ? '+lb' : perArm(ex) ? 'lb each' : 'lb'}</th><th>Reps</th><th>Done</th><th></th></tr>`;
         return `<section class="wk-card wk-exercise" data-ex="${idx}">
             <div class="wk-exercise-head">
                 <div class="min-w-0">

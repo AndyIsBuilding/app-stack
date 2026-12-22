@@ -13,6 +13,7 @@ from workout_schema import (
     KG_TO_LBS, EQUIPMENT_OPTIONS, CARDIO_EQUIPMENT, MUSCLE_GROUPS,
     create_workout_tables, seed_exercises, parse_weekdays, is_scheduled_on,
     describe_schedule, effective_load, estimated_1rm, set_volume, PER_ARM_EQUIPMENT,
+    NO_BODYWEIGHT_EQUIPMENT, apply_data_updates,
 )
 
 # Configure logging
@@ -2762,6 +2763,7 @@ def workout_db():
     conn.row_factory = sqlite3.Row
     if DB_PATH not in _workout_schema_ready:
         create_workout_tables(conn)
+        apply_data_updates(conn, _now_iso())
         conn.commit()
         _workout_schema_ready.add(DB_PATH)
     return conn
@@ -3158,7 +3160,8 @@ def workout_session(session_id):
     conn.close()
     return render_template('workouts/session.html', session_data=data, library=library,
                            equipment_options=EQUIPMENT_OPTIONS,
-                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT), today=get_local_date().isoformat())
+                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT),
+                           no_bodyweight_equipment=sorted(NO_BODYWEIGHT_EQUIPMENT), today=get_local_date().isoformat())
 
 
 @app.route('/workouts/session/<int:session_id>/save', methods=['POST'])
@@ -3301,7 +3304,8 @@ def workout_plan_edit(template_id=None):
     conn.close()
     return render_template('workouts/plan_edit.html', plan=plan, library=library,
                            equipment_options=EQUIPMENT_OPTIONS,
-                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT))
+                           per_arm_equipment=sorted(PER_ARM_EQUIPMENT),
+                           no_bodyweight_equipment=sorted(NO_BODYWEIGHT_EQUIPMENT))
 
 
 @app.route('/workouts/plans/save', methods=['POST'])
@@ -3517,7 +3521,8 @@ def workout_exercise_api(exercise_id):
         if ex['kind'] == 'strength':
             # Top set and 1RM use the weight as entered (per dumbbell / per cable);
             # volume counts both arms.
-            load = effective_load(r['weight'], r['is_bodyweight'], r['bodyweight_pct'], r['bodyweight_lbs'])
+            load = effective_load(r['weight'], r['is_bodyweight'], r['bodyweight_pct'], r['bodyweight_lbs'],
+                                  r['equipment'])
             s['volume'] += _set_volume(r)
             s['reps'] += r['reps'] or 0
             if load >= s['top_load']:
